@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volcano Map</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  .banner {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 1000; background: #fff8e1; border: 1px solid #f0c36d; border-radius: 8px;
+    padding: 6px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+    max-width: 92%; text-align: center;
+  }
+  .legend {
+    position: absolute; bottom: 24px; left: 12px; z-index: 1000; background: #fff;
+    border-radius: 8px; padding: 10px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+  }
+  .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; }
+  .popup h3 { margin: 0 0 4px; font-size: 18px; }
+  .popup p { margin: 4px 0; font-size: 14px; }
+  .status { font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="banner">Sample data for learning. Live eruption status is coming soon.</div>
+<div class="legend">
+  <div><span class="dot" style="background:#e53935"></span>Erupting now</div>
+  <div><span class="dot" style="background:#fb8c00"></span>Waking up</div>
+  <div><span class="dot" style="background:#9e9e9e"></span>Sleeping</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  // Each volcano: name, country, height in meters (approximate), status, fun fact.
+  // Status values: "erupting", "waking", "sleeping".
+  const volcanoes = [
+    { name: "Kīlauea", country: "USA (Hawaii)", lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping",
+      fact: "One of the most active volcanoes on Earth. Its lava often flows slowly into the sea." },
+    { name: "Mount Etna", country: "Italy", lat: 37.751, lon: 14.995, heightM: 3357, status: "sleeping",
+      fact: "One of the most active volcanoes in Europe. Its ash can drift over nearby towns." },
+    { name: "Mount St. Helens", country: "USA", lat: 46.200, lon: -122.180, heightM: 2549, status: "sleeping",
+      fact: "In 1980 it blew off the top of its own mountain in a huge sideways blast." },
+    { name: "Mount Fuji", country: "Japan", lat: 35.361, lon: 138.727, heightM: 3776, status: "sleeping",
+      fact: "Japan's tallest mountain. It last erupted in 1707." },
+    { name: "Popocatépetl", country: "Mexico", lat: 19.023, lon: -98.622, heightM: 5426, status: "sleeping",
+      fact: "Nicknamed 'El Popo.' It is one of the tallest active volcanoes in North America." },
+    { name: "Stromboli", country: "Italy", lat: 38.789, lon: 15.213, heightM: 924, status: "sleeping",
+      fact: "Often called the 'Lighthouse of the Mediterranean' because it glows at night." },
+    { name: "Mount Vesuvius", country: "Italy", lat: 40.821, lon: 14.426, heightM: 1281, status: "sleeping",
+      fact: "In the year 79 it buried the Roman towns of Pompeii and Herculaneum." },
+    { name: "Mount Erebus", country: "Antarctica", lat: -77.530, lon: 167.170, heightM: 3794, status: "sleeping",
+      fact: "The southernmost active volcano on Earth. It has a lake of glowing lava." },
+    { name: "Sakurajima", country: "Japan", lat: 31.585, lon: 130.657, heightM: 1117, status: "sleeping",
+      fact: "It sits right next to a city, and it often sends ash into the sky." },
+    { name: "Mount Pinatubo", country: "Philippines", lat: 15.130, lon: 120.350, heightM: 1486, status: "sleeping",
+      fact: "Its big eruption in 1991 cooled the whole planet a little for about a year." },
+    { name: "Nyiragongo", country: "DR Congo", lat: -1.520, lon: 29.250, heightM: 3470, status: "sleeping",
+      fact: "It has one of the largest lava lakes in the world." },
+    { name: "Mount Kilimanjaro", country: "Tanzania", lat: -3.076, lon: 37.353, heightM: 5895, status: "sleeping",
+      fact: "The tallest mountain in Africa. It is a volcano that has been quiet for a very long time." }
+  ];
+
+  const colors = { erupting: "#e53935", waking: "#fb8c00", sleeping: "#9e9e9e" };
+  const labels = { erupting: "Erupting now", waking: "Waking up", sleeping: "Sleeping" };
+
+  const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
+
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18,
+    attribution: "&copy; OpenStreetMap contributors"
+  }).addTo(map);
+
+  volcanoes.forEach(v => {
+    const marker = L.circleMarker([v.lat, v.lon], {
+      radius: 9,
+      color: "#ffffff",
+      weight: 2,
+      fillColor: colors[v.status],
+      fillOpacity: 0.95
+    }).addTo(map);
+
+    marker.bindPopup(
+      `<div class="popup">
+         <h3>${v.name}</h3>
+         <p>${v.country} · about ${v.heightM.toLocaleString()} m tall</p>
+         <p class="status" style="color:${colors[v.status]}">${labels[v.status]}</p>
+         <p>${v.fact}</p>
+       </div>`
+    );
+  });
+</script>
+</body>
+</html>
