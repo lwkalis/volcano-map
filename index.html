@@ -9,45 +9,92 @@
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #map { position: absolute; inset: 0; }
   .banner {
-    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
-    z-index: 1000; background: #fff8e1; border: 1px solid #f0c36d; border-radius: 8px;
-    padding: 6px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
-    max-width: 92%; text-align: center;
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 1000; background: rgba(255,255,255,.92); backdrop-filter: blur(6px);
+    border-radius: 999px; padding: 7px 14px 7px 12px; font-size: 13px; color: #333;
+    box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 92%; text-align: center; box-sizing: border-box;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .banner::before {
+    content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9e9e9e; flex: none;
+  }
+  .banner.live::before { background: #43a047; box-shadow: 0 0 0 0 rgba(67,160,71,.6); animation: ping 2s infinite; }
+  @keyframes ping {
+    0% { box-shadow: 0 0 0 0 rgba(67,160,71,.6); }
+    70% { box-shadow: 0 0 0 8px rgba(67,160,71,0); }
+    100% { box-shadow: 0 0 0 0 rgba(67,160,71,0); }
   }
   .panel {
-    position: absolute; bottom: 24px; left: 12px; z-index: 1000; background: #fff;
-    border-radius: 8px; padding: 10px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
-    width: 240px; box-sizing: border-box; max-height: calc(100% - 80px); overflow-y: auto;
+    position: absolute; bottom: 24px; left: 12px; z-index: 1000;
+    background: rgba(255,255,255,.96); backdrop-filter: blur(6px);
+    border-radius: 14px; padding: 14px; font-size: 14px; color: #222;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); width: 252px; box-sizing: border-box;
+    max-height: calc(100% - 90px); overflow-y: auto;
   }
+  .panel h1 { margin: 0 0 10px; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
   .panel input[type="search"] {
-    width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px;
-    border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px;
+    width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 14px;
+    border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; outline: none;
+    margin-bottom: 10px;
   }
+  .panel input[type="search"]:focus { border-color: #90a4ae; background: #fff; }
   .chip {
-    display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0; padding: 5px 8px;
-    background: #f5f5f5; border: 1px solid #ddd; border-radius: 6px; font: inherit; text-align: left; cursor: pointer;
+    display: flex; align-items: center; gap: 10px; width: 100%; margin: 5px 0; padding: 8px 10px;
+    background: #fff; border: 1px solid #e6e6e6; border-radius: 10px; font: inherit; text-align: left;
+    cursor: pointer; transition: background .15s, border-color .15s, opacity .15s;
   }
+  .chip:hover { background: #f7f7f7; }
   .chip[aria-pressed="false"] { opacity: .45; }
-  .count { display: flex; justify-content: space-between; align-items: center; color: #555; font-size: 13px; margin: 8px 0 4px; }
-  .link-btn { background: none; border: 0; padding: 0; color: #1a4fa0; font: inherit; font-size: 13px; cursor: pointer; }
-  .results { list-style: none; margin: 0; padding: 0; }
-  .results button {
-    width: 100%; background: none; border: 0; padding: 4px 2px; font: inherit; text-align: left; color: #1a4fa0; cursor: pointer;
+  .chip .label { flex: 1; }
+  .chip .n { color: #888; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .count {
+    display: flex; justify-content: space-between; align-items: center;
+    color: #666; font-size: 12px; margin: 10px 2px 6px;
   }
-  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; flex: none; }
-  .popup h3 { margin: 0 0 4px; font-size: 18px; }
-  .popup p { margin: 4px 0; font-size: 14px; }
-  .status { font-weight: bold; }
+  .link-btn { background: none; border: 0; padding: 0; color: #3a6fd8; font: inherit; font-size: 12px; cursor: pointer; }
+  .link-btn:hover { text-decoration: underline; }
+  .results { list-style: none; margin: 0; padding: 0; border-top: 1px solid #eee; }
+  .results li { border-bottom: 1px solid #f1f1f1; }
+  .results button {
+    width: 100%; background: none; border: 0; padding: 7px 4px; font: inherit; font-size: 13px;
+    text-align: left; color: #222; cursor: pointer; display: flex; justify-content: space-between; gap: 6px;
+  }
+  .results button:hover { color: #3a6fd8; background: #f5f8ff; }
+  .results .where { color: #999; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); flex: none; }
+
+  /* Map markers: soft glow, and a pulse ring on erupting volcanoes. */
+  .volcano-marker { filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
+  .volcano-marker.s-erupting { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse {
+    0% { stroke-opacity: .9; stroke-width: 2; }
+    70% { stroke-opacity: 0; stroke-width: 12; }
+    100% { stroke-opacity: 0; stroke-width: 12; }
+  }
+
+  .popup { min-width: 200px; }
+  .popup h3 { margin: 0 0 2px; font-size: 18px; letter-spacing: -.01em; }
+  .popup .place { margin: 0 0 8px; color: #666; font-size: 13px; }
+  .popup p { margin: 6px 0; font-size: 13px; line-height: 1.4; color: #333; }
+  .popup .fact { color: #444; border-top: 1px solid #eee; padding-top: 8px; }
+  .popup .note { color: #777; font-size: 12px; }
+  .popup .note a { color: #3a6fd8; }
+  .badge {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; color: #fff;
+    font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  }
+  .leaflet-popup-content-wrapper { border-radius: 12px; }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div class="banner" id="banner">Loading live status…</div>
 <div class="panel">
+  <h1>Volcanoes</h1>
   <input type="search" id="search" placeholder="Search name or country" aria-label="Search volcanoes">
-  <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="background:#e53935"></span>Erupting now</button>
-  <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="background:#fb8c00"></span>Waking up</button>
-  <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot" style="background:#9e9e9e"></span>Sleeping</button>
+  <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="background:#e53935"></span><span class="label">Erupting now</span><span class="n" data-count="erupting"></span></button>
+  <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="background:#fb8c00"></span><span class="label">Waking up</span><span class="n" data-count="waking"></span></button>
+  <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot" style="background:#9e9e9e"></span><span class="label">Sleeping</span><span class="n" data-count="sleeping"></span></button>
   <div class="count"><span id="count"></span><button class="link-btn" id="reset" type="button">Reset</button></div>
   <ul class="results" id="results"></ul>
 </div>
@@ -118,25 +165,28 @@
     const status = currentStatus(v);
     let note;
     if (v.live) {
-      note = `<p>USGS alert: ${esc(v.live.alert)} (${esc(v.live.color)}), reported ${esc(v.live.sentUtc)} UTC. ` +
+      note = `<p class="note">USGS alert: ${esc(v.live.alert)} (${esc(v.live.color)}), reported ${esc(v.live.sentUtc)} UTC. ` +
              `<a href="${esc(v.live.url)}" target="_blank" rel="noopener">Source</a></p>`;
     } else if (v.usgsVnum) {
-      note = `<p><em>Live status unavailable. Showing sample status.</em></p>`;
+      note = `<p class="note">Live status unavailable. Showing sample status.</p>`;
     } else {
-      note = `<p><em>Sample status. Not monitored by USGS.</em></p>`;
+      note = `<p class="note">Sample status. Not monitored by USGS.</p>`;
     }
     return `<div class="popup">
          <h3>${esc(v.name)}</h3>
-         <p>${esc(v.country)} · about ${v.heightM.toLocaleString()} m tall</p>
-         <p class="status" style="color:${colors[status]}">${labels[status]}</p>
+         <p class="place">${esc(v.country)} · about ${v.heightM.toLocaleString()} m tall</p>
+         <p><span class="badge" style="background:${colors[status]}">${labels[status]}</span></p>
          ${note}
-         <p>${esc(v.fact)}</p>
+         <p class="fact">${esc(v.fact)}</p>
        </div>`;
   }
 
   function refreshMarker(v) {
     const status = currentStatus(v);
+    v.marker.options.className = `volcano-marker s-${status}`;
     v.marker.setStyle({ fillColor: colors[status] });
+    const el = v.marker.getElement();
+    if (el) el.setAttribute("class", `leaflet-interactive volcano-marker s-${status}`);
     v.marker.setPopupContent(popupHtml(v));
   }
 
@@ -146,7 +196,8 @@
       color: "#ffffff",
       weight: 2,
       fillColor: colors[v.status],
-      fillOpacity: 0.95
+      fillOpacity: 0.95,
+      className: `volcano-marker s-${v.status}`
     }).addTo(map);
     v.marker.bindPopup(() => popupHtml(v));
   });
@@ -182,10 +233,11 @@
       applyFilters();
 
       const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      banner.textContent = `Live status from USGS (${matched} volcano${matched === 1 ? "" : "es"}), checked ${time}. Others show sample data.`;
+      banner.textContent = `Live USGS status for ${matched} volcano${matched === 1 ? "" : "es"} · checked ${time}`;
+      banner.classList.add("live");
     } catch (err) {
       console.warn("Live status unavailable:", err);
-      banner.textContent = "Sample data (live USGS feed unavailable).";
+      banner.textContent = "Sample data · live USGS feed unavailable";
     } finally {
       clearTimeout(timer);
     }
@@ -215,8 +267,12 @@
       }
     });
     countEl.textContent = `Showing ${shown.length} of ${volcanoes.length}`;
+    Object.keys(colors).forEach(s => {
+      const n = volcanoes.filter(v => currentStatus(v) === s).length;
+      document.querySelector(`.n[data-count="${s}"]`).textContent = n;
+    });
     resultsEl.innerHTML = shown
-      .map(v => `<li><button type="button" data-index="${volcanoes.indexOf(v)}">${esc(v.name)}, ${esc(v.country)}</button></li>`)
+      .map(v => `<li><button type="button" data-index="${volcanoes.indexOf(v)}"><span>${esc(v.name)}</span><span class="where">${esc(v.country)}</span></button></li>`)
       .join("");
   }
 
