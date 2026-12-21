@@ -294,8 +294,10 @@
     if (v.wiki !== undefined) return v.wiki;
     if (v.wikiPending) return v.wikiPending;
     // Prefer the build-time snapshot (scripts/build_volcano_photos.py), when it exists.
-    if (window.VOLCANO_PHOTOS && window.VOLCANO_PHOTOS[v.n]) {
-      v.wiki = window.VOLCANO_PHOTOS[v.n];
+    const snap = window.VOLCANO_PHOTOS && window.VOLCANO_PHOTOS[v.n];
+    if (snap) {
+      // A disambiguation page lists unrelated things, so it is not the volcano's article.
+      v.wiki = /may (also )?refer to|is a disambiguation|most often refers/i.test(snap.extract || "") ? null : snap;
       return v.wiki;
     }
     const params = new URLSearchParams({

@@ -26,6 +26,7 @@ USER_AGENT = "volcano-map-learning/1.0 (https://github.com/lwkalis/volcano-map)"
 BATCH = 50
 PAUSE_SECONDS = 2
 MAX_RETRIES = 6
+DISAMBIGUATION = re.compile(r"may (also )?refer to|is a disambiguation|most often refers", re.I)
 
 
 def normalize(s):
@@ -100,6 +101,8 @@ def main():
         word = key_word(v["name"])
         for t in variants[v["n"]]:
             page = pages_by_title.get(t)
+            if page and DISAMBIGUATION.search(page.get("extract", "")):
+                continue  # a list of unrelated pages, not the volcano
             if page and word in normalize(page["title"]):
                 result[v["n"]] = {
                     "title": page["title"],
