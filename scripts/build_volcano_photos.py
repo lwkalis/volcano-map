@@ -12,6 +12,7 @@ import json
 import re
 import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -20,9 +21,11 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "volcano-data.js"
 OUT = ROOT / "volcano-photos.js"
 API = "https://en.wikipedia.org/w/api.php"
-USER_AGENT = "volcano-map-learning/1.0 (static learning page)"
+# Wikimedia asks scripts to name a contact in the User-Agent; the project repo serves that purpose.
+USER_AGENT = "volcano-map-learning/1.0 (https://github.com/lwkalis/volcano-map)"
 BATCH = 50
-PAUSE_SECONDS = 1.5
+PAUSE_SECONDS = 2
+MAX_RETRIES = 6
 
 
 def normalize(s):
@@ -49,8 +52,18 @@ def api(titles):
     }
     req = urllib.request.Request(API + "?" + urllib.parse.urlencode(params),
                                  headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+    for attempt in range(MAX_RETRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as err:
+            if err.code not in (429, 500, 502, 503):
+                raise
+            # Honor Retry-After when given; otherwise back off exponentially.
+            wait = float(err.headers.get("Retry-After") or 30 * 2 ** attempt)
+            print(f"  HTTP {err.code}; waiting {int(wait)}s before retry {attempt + 1}/{MAX_RETRIES}")
+            time.sleep(wait)
+    raise RuntimeError("Wikipedia kept refusing requests; try again in an hour.")
 
 
 def main():
