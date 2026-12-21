@@ -113,6 +113,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="volcano-data.js"></script>
+<script src="volcano-photos.js"></script>
 <script>
   // Hand-written volcanoes with facts. `n` is the Smithsonian volcano number, used to
   // match them to the database. `usgsVnum` marks volcanoes covered by the USGS feed.
@@ -292,6 +293,11 @@
   async function loadWiki(v) {
     if (v.wiki !== undefined) return v.wiki;
     if (v.wikiPending) return v.wikiPending;
+    // Prefer the build-time snapshot (scripts/build_volcano_photos.py), when it exists.
+    if (window.VOLCANO_PHOTOS && window.VOLCANO_PHOTOS[v.n]) {
+      v.wiki = window.VOLCANO_PHOTOS[v.n];
+      return v.wiki;
+    }
     const params = new URLSearchParams({
       action: "query", format: "json", origin: "*",
       generator: "search", gsrsearch: `${v.name} volcano`, gsrlimit: "1",
