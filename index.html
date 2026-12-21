@@ -6,238 +6,430 @@
 <title>Volcano Map</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
-  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #map { position: absolute; inset: 0; }
-
   .banner {
-    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
-    z-index: 1000; background: #fff8e1; border: 1px solid #f0c36d; border-radius: 8px;
-    padding: 6px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
-    max-width: 92%; text-align: center;
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    z-index: 1000; background: rgba(255,255,255,.92); backdrop-filter: blur(6px);
+    border-radius: 999px; padding: 7px 14px 7px 12px; font-size: 13px; color: #333;
+    box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 92%; text-align: center; box-sizing: border-box;
+    display: flex; align-items: center; gap: 8px;
   }
-
   .panel {
-    position: absolute; z-index: 1000; background: #fff; border-radius: 8px;
-    box-shadow: 0 2px 6px rgba(0,0,0,.2); font-size: 14px; color: #222;
+    position: absolute; bottom: 24px; left: 12px; z-index: 1000;
+    background: rgba(255,255,255,.96); backdrop-filter: blur(6px);
+    border-radius: 14px; padding: 14px; font-size: 14px; color: #222;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); width: 252px; box-sizing: border-box;
+    max-height: calc(100% - 90px); overflow-y: auto;
+  }
+  .panel h1 { margin: 0 0 10px; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+  .panel input[type="search"] {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 14px;
+    border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; outline: none;
+    margin-bottom: 10px;
+  }
+  .panel input[type="search"]:focus { border-color: #90a4ae; background: #fff; }
+  .chip {
+    display: flex; align-items: center; gap: 10px; width: 100%; margin: 5px 0; padding: 8px 10px;
+    background: #fff; border: 1px solid #e6e6e6; border-radius: 10px; font: inherit; text-align: left;
+    cursor: pointer; transition: background .15s, border-color .15s, opacity .15s;
+  }
+  .chip:hover { background: #f7f7f7; }
+  .chip[aria-pressed="false"] { opacity: .45; }
+  .chip .label { flex: 1; }
+  .chip .n { color: #888; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .count {
+    display: flex; justify-content: space-between; align-items: center;
+    color: #666; font-size: 12px; margin: 10px 2px 6px;
+  }
+  .link-btn { background: none; border: 0; padding: 0; color: #3a6fd8; font: inherit; font-size: 12px; cursor: pointer; }
+  .link-btn:hover { text-decoration: underline; }
+  .results { list-style: none; margin: 0; padding: 0; border-top: 1px solid #eee; }
+  .results li { border-bottom: 1px solid #f1f1f1; }
+  .results button {
+    width: 100%; background: none; border: 0; padding: 7px 4px; font: inherit; font-size: 13px;
+    text-align: left; color: #222; cursor: pointer; display: flex; justify-content: space-between; gap: 6px;
+  }
+  .results button:hover { color: #3a6fd8; background: #f5f8ff; }
+  .results .where { color: #999; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .results .more { color: #888; font-size: 12px; padding: 8px 4px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); flex: none; }
+
+  /* Map markers: soft glow, and a pulse ring on erupting volcanoes. */
+  .volcano-marker { filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
+  .volcano-marker.s-erupting { animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse {
+    0% { stroke-opacity: .9; stroke-width: 2; }
+    70% { stroke-opacity: 0; stroke-width: 12; }
+    100% { stroke-opacity: 0; stroke-width: 12; }
   }
 
-  /* Status filters (also serve as the legend) */
-  .legend { bottom: 24px; left: 12px; padding: 10px 12px; }
-  .legend-title { font-weight: 600; margin: 0 0 4px; }
-  .filter {
-    display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0;
-    padding: 4px 6px; border: 1px solid transparent; border-radius: 6px;
-    background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  .popup { width: 260px; }
+  .popup h3 { margin: 0 0 2px; font-size: 18px; letter-spacing: -.01em; }
+  .popup .place { margin: 0 0 8px; color: #666; font-size: 13px; }
+  .popup p { margin: 6px 0; font-size: 13px; line-height: 1.4; color: #333; }
+  .popup .note { color: #777; font-size: 12px; }
+  .popup a { color: #3a6fd8; }
+  .popup .fact { color: #444; border-top: 1px solid #eee; padding-top: 8px; }
+  .popup h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #888; }
+  .popup ul { margin: 0; padding: 0; list-style: none; font-size: 13px; color: #333; }
+  .popup li { padding: 3px 0; border-bottom: 1px solid #f3f3f3; display: flex; justify-content: space-between; }
+  .popup .wiki img { width: 100%; height: auto; border-radius: 8px; margin: 6px 0 4px; display: block; }
+  .popup .wiki .credit { color: #999; font-size: 11px; }
+  .badge {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; color: #fff;
+    font-size: 12px; font-weight: 700; letter-spacing: .02em;
   }
-  .filter:hover { background: #f5f5f5; }
-  .filter[aria-pressed="false"] { opacity: .45; }
-  .filter .count { margin-left: auto; color: #666; font-size: 12px; }
-
-  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; flex: none; }
-
-  button:focus-visible, .toggle:focus-visible { outline: 2px solid #1565c0; outline-offset: 2px; }
-
-  /* Toggle + list */
-  .toggle {
-    top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px;
-    background: #fff; font: inherit; color: #222; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .action {
+    flex: 1; padding: 7px 8px; border-radius: 8px; border: 1px solid #d5d9e0; background: #f7f9fc;
+    font: inherit; font-size: 13px; color: #1f2d3d; cursor: pointer;
   }
-  .list { top: 60px; right: 12px; width: 260px; max-height: calc(100% - 160px); overflow: auto; padding: 8px; }
-  .list[hidden] { display: none; }
-  .list ul { list-style: none; margin: 0; padding: 0; }
-  .list li button {
-    width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px;
-    border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
-  }
-  .list li button:hover { background: #f5f5f5; }
-  .list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .list .country { color: #666; font-size: 12px; }
-  .empty { color: #666; padding: 6px; }
-
-  /* Popup */
-  .popup h3 { margin: 0 0 4px; font-size: 18px; }
-  .popup p { margin: 4px 0; font-size: 14px; }
-  .status { font-weight: bold; }
-
-  /* Small screens: legend and toggle move under the banner, list becomes a bottom sheet */
-  @media (max-width: 600px) {
-    .banner { top: 6px; font-size: 12px; padding: 4px 8px; }
-    .legend { top: 44px; bottom: auto; left: 8px; padding: 6px 8px; font-size: 12px; }
-    .legend-title { display: none; }
-    .toggle { top: 44px; right: 8px; padding: 6px 10px; font-size: 13px; }
-    .list { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 40%; }
-  }
+  .action:hover { background: #eef3fb; }
+  a.action { display: block; text-align: center; text-decoration: none; box-sizing: border-box; color: #1f2d3d; }
+  .leaflet-popup-content-wrapper { border-radius: 12px; }
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div class="banner">Sample data for learning. Live eruption status is coming soon.</div>
-
-<div class="panel legend" role="group" aria-label="Filter by status">
-  <p class="legend-title">Show</p>
-  <div id="filters"></div>
-</div>
-
-<button class="panel toggle" id="toggle-list" type="button" aria-expanded="false" aria-controls="list">List volcanoes</button>
-<div class="panel list" id="list" hidden>
-  <ul id="list-items"></ul>
+<div class="banner" id="banner">Loading status…</div>
+<div class="panel">
+  <h1>Volcanoes</h1>
+  <input type="search" id="search" placeholder="Search name or country" aria-label="Search volcanoes">
+  <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="background:#e53935"></span><span class="label">Active</span><span class="n" data-count="erupting"></span></button>
+  <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="background:#fb8c00"></span><span class="label">Sleeping</span><span class="n" data-count="waking"></span></button>
+  <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot" style="background:#9e9e9e"></span><span class="label">Dormant</span><span class="n" data-count="sleeping"></span></button>
+  <div class="count"><span id="count"></span><button class="link-btn" id="reset" type="button">Reset</button></div>
+  <ul class="results" id="results"></ul>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="volcano-data.js"></script>
+<script src="volcano-photos.js"></script>
 <script>
-  // Each volcano: name, country, height in meters (approximate), lat/lon, status, fun fact.
-  // Status values: "erupting", "waking", "sleeping". Statuses are sample placeholders for now.
-  const volcanoes = [
-    { name: "Kīlauea", country: "USA (Hawaii)", lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping",
+  // Hand-written volcanoes with facts. `n` is the Smithsonian volcano number, used to
+  // match them to the database.
+  const handMade = [
+    { n: "332010", name: "Kīlauea", country: "USA (Hawaii)", webcam: { url: "https://www.usgs.gov/observatories/hvo/multimedia/webcams", label: "USGS HVO webcams" }, lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping",
       fact: "One of the most active volcanoes on Earth. Its lava often flows slowly into the sea." },
-    { name: "Mount Etna", country: "Italy", lat: 37.751, lon: 14.995, heightM: 3357, status: "sleeping",
+    { n: "211060", name: "Mount Etna", country: "Italy", webcam: { url: "https://www.ct.ingv.it", label: "INGV Etna Observatory cameras" }, lat: 37.751, lon: 14.995, heightM: 3357, status: "sleeping",
       fact: "One of the most active volcanoes in Europe. Its ash can drift over nearby towns." },
-    { name: "Mount St. Helens", country: "USA", lat: 46.200, lon: -122.180, heightM: 2549, status: "sleeping",
+    { n: "321050", name: "Mount St. Helens", country: "USA", webcam: { url: "https://www.usgs.gov/media/webcams/johnston-ridge-observatory-webcam-mount-st-helens", label: "USGS Johnston Ridge webcam" }, lat: 46.200, lon: -122.180, heightM: 2549, status: "sleeping",
       fact: "In 1980 it blew off the top of its own mountain in a huge sideways blast." },
-    { name: "Mount Fuji", country: "Japan", lat: 35.361, lon: 138.727, heightM: 3776, status: "sleeping",
+    { n: "283030", name: "Mount Fuji", country: "Japan", lat: 35.361, lon: 138.727, heightM: 3776, status: "sleeping",
       fact: "Japan's tallest mountain. It last erupted in 1707." },
-    { name: "Popocatépetl", country: "Mexico", lat: 19.023, lon: -98.622, heightM: 5426, status: "sleeping",
+    { n: "341090", name: "Popocatépetl", country: "Mexico", webcam: { url: "https://www.skylinewebcams.com/webcam/mexico/puebla/puebla/volcano-popocatepetl.html", label: "Skyline Webcams (third-party)" }, lat: 19.023, lon: -98.622, heightM: 5426, status: "sleeping",
       fact: "Nicknamed 'El Popo.' It is one of the tallest active volcanoes in North America." },
-    { name: "Stromboli", country: "Italy", lat: 38.789, lon: 15.213, heightM: 924, status: "sleeping",
+    { n: "211040", name: "Stromboli", country: "Italy", webcam: { url: "https://www.ct.ingv.it", label: "INGV Etna Observatory cameras" }, lat: 38.789, lon: 15.213, heightM: 924, status: "sleeping",
       fact: "Often called the 'Lighthouse of the Mediterranean' because it glows at night." },
-    { name: "Mount Vesuvius", country: "Italy", lat: 40.821, lon: 14.426, heightM: 1281, status: "sleeping",
+    { n: "211020", name: "Mount Vesuvius", country: "Italy", lat: 40.821, lon: 14.426, heightM: 1281, status: "sleeping",
       fact: "In the year 79 it buried the Roman towns of Pompeii and Herculaneum." },
-    { name: "Mount Erebus", country: "Antarctica", lat: -77.530, lon: 167.170, heightM: 3794, status: "sleeping",
+    { n: "390020", name: "Mount Erebus", country: "Antarctica", lat: -77.530, lon: 167.170, heightM: 3794, status: "sleeping",
       fact: "The southernmost active volcano on Earth. It has a lake of glowing lava." },
-    { name: "Sakurajima", country: "Japan", lat: 31.585, lon: 130.657, heightM: 1117, status: "sleeping",
+    { name: "Sakurajima", country: "Japan", webcam: { url: "https://www.skylinewebcams.com/webcam/japan/prefecture-of-kagoshima/kagoshima/sakurajima.html", label: "Skyline Webcams (third-party)" }, lat: 31.585, lon: 130.657, heightM: 1117, status: "sleeping",
       fact: "It sits right next to a city, and it often sends ash into the sky." },
-    { name: "Mount Pinatubo", country: "Philippines", lat: 15.130, lon: 120.350, heightM: 1486, status: "sleeping",
+    { n: "273083", name: "Mount Pinatubo", country: "Philippines", lat: 15.130, lon: 120.350, heightM: 1486, status: "sleeping",
       fact: "Its big eruption in 1991 cooled the whole planet a little for about a year." },
-    { name: "Nyiragongo", country: "DR Congo", lat: -1.520, lon: 29.250, heightM: 3470, status: "sleeping",
+    { n: "223030", name: "Nyiragongo", country: "DR Congo", lat: -1.520, lon: 29.250, heightM: 3470, status: "sleeping",
       fact: "It has one of the largest lava lakes in the world." },
     { name: "Mount Kilimanjaro", country: "Tanzania", lat: -3.076, lon: 37.353, heightM: 5895, status: "sleeping",
-      fact: "The tallest mountain in Africa. It is a volcano that has been quiet for a very long time." },
-    { name: "Eyjafjallajökull", country: "Iceland", lat: 63.630, lon: -19.620, heightM: 1651, status: "sleeping",
-      fact: "Its 2010 eruption sent an ash cloud over Europe that grounded flights for days." },
-    { name: "Mount Rainier", country: "USA", lat: 46.853, lon: -121.760, heightM: 4392, status: "sleeping",
-      fact: "The most heavily glaciated peak in the contiguous United States." },
-    { name: "Krakatoa", country: "Indonesia", lat: -6.102, lon: 105.423, heightM: 813, status: "sleeping",
-      fact: "Its 1883 eruption was heard about 4,800 km away and set off tsunamis that killed over 30,000 people." },
-    { name: "Mount Merapi", country: "Indonesia", lat: -7.540, lon: 110.446, heightM: 2910, status: "sleeping",
-      fact: "One of Indonesia's most active volcanoes, it sits close to the city of Yogyakarta." },
-    { name: "Mount Redoubt", country: "USA (Alaska)", lat: 60.485, lon: -152.742, heightM: 3108, status: "sleeping",
-      fact: "Its 2009 eruptions sent ash across south-central Alaska and disrupted air travel." }
+      fact: "The tallest mountain in Africa. It is a volcano that has been quiet for a very long time." }
   ];
 
-  const STATUS = {
-    erupting: { color: "#e53935", label: "Erupting now" },
-    waking:   { color: "#fb8c00", label: "Waking up" },
-    sleeping: { color: "#9e9e9e", label: "Sleeping" }
-  };
-
-  // Escape text before putting it into HTML (popups, tooltips, list).
-  const esc = s => String(s).replace(/[&<>"']/g, c =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const colors = { erupting: "#e53935", waking: "#fb8c00", sleeping: "#9e9e9e" };
+  const labels = { erupting: "Active", waking: "Sleeping", sleeping: "Dormant" };
 
   const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
 
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  const streetMap = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 18,
     attribution: "&copy; OpenStreetMap contributors"
   }).addTo(map);
 
-  // One marker per volcano, keyed by its index in the array.
-  const markers = volcanoes.map(v => {
-    const marker = L.circleMarker([v.lat, v.lon], {
-      radius: 9,
+  // Satellite imagery (Esri World Imagery). Free to display with attribution.
+  const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 18,
+    attribution: "Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+  });
+
+  L.control.layers({ "Street map": streetMap, "Satellite": satellite }, null, { position: "topright" }).addTo(map);
+
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // Smithsonian database entries, matched to hand-made volcanoes by number.
+  const dbByNumber = new Map(VOLCANO_DATA.volcanoes.map(d => [d.n, d]));
+  const dbAsOf = VOLCANO_DATA.asOf;
+
+  handMade.forEach(v => {
+    const d = v.n && dbByNumber.get(v.n);
+    if (d) {
+      v.db = d;
+      v.status = d.status;
+    }
+  });
+
+  // Every other Holocene volcano in the database.
+  const handNumbers = new Set(handMade.map(v => v.n).filter(Boolean));
+  const generated = VOLCANO_DATA.volcanoes
+    .filter(d => !handNumbers.has(d.n))
+    .map(d => ({
+      n: d.n, name: d.name, country: d.country, lat: d.lat, lon: d.lon,
+      heightM: d.elev, status: d.status, db: d, fact: null
+    }));
+
+  const volcanoes = [...handMade, ...generated];
+  volcanoes.forEach((v, i) => { v.idx = i; });
+
+  function currentStatus(v) {
+    return v.status;
+  }
+
+  function yearText(y) {
+    if (y === null || y === undefined) return "year unknown";
+    return y < 0 ? `${-y} BCE` : `${y}`;
+  }
+
+  function historyHtml(v) {
+    if (!v.db) return "";
+    const list = v.db.history;
+    if (!list.length) return `<h4>Recent eruptions</h4><p class="note">None recorded in the database.</p>`;
+    const rows = list.slice(0, 6).map(([start, end, vei]) => {
+      const when = (end && end !== start) ? `${yearText(start)}–${yearText(end)}` : yearText(start);
+      const scale = vei === null || vei === undefined ? "VEI unknown" : `VEI ${vei}`;
+      return `<li><span>${esc(when)}</span><span>${esc(scale)}</span></li>`;
+    }).join("");
+    const more = list.length > 6 ? `<p class="note">${list.length - 6} more in the database.</p>` : "";
+    return `<h4>Recent eruptions</h4><ul>${rows}</ul>${more}`;
+  }
+
+  function sourceNote(v) {
+    if (v.db) {
+      const last = v.db.lastYear ? `last eruption ${esc(v.db.lastYear)}` : "no eruption recorded";
+      return `<p class="note">Smithsonian database, as of ${esc(dbAsOf)}: ${last}. ` +
+             `<a href="https://volcano.si.edu/volcano.cfm?vn=${esc(v.n)}" target="_blank" rel="noopener">Source</a></p>`;
+    }
+    return `<p class="note">Sample status. No database record for this volcano.</p>`;
+  }
+
+  function popupHtml(v) {
+    const status = currentStatus(v);
+    const height = v.heightM != null ? `about ${Number(v.heightM).toLocaleString()} m tall` : "elevation not recorded";
+    return `<div class="popup">
+         <h3>${esc(v.name)}</h3>
+         <p class="place">${esc(v.country)} · ${height}</p>
+         <p><span class="badge" style="background:${colors[status]}">${labels[status]}</span></p>
+         ${sourceNote(v)}
+         ${v.fact ? `<p class="fact">${esc(v.fact)}</p>` : ""}
+         ${historyHtml(v)}
+         <h4>Background</h4>
+         <div class="wiki" id="wiki-${v.idx}"><p class="note">Loading photo and background…</p></div>
+         <div class="actions">
+           ${v.webcam ? `<a class="action" href="${esc(v.webcam.url)}" target="_blank" rel="noopener" title="${esc(v.webcam.label)}">Live view</a>` : ""}
+           <button class="action" type="button" data-sat="${v.idx}">Satellite view</button>
+         </div>
+         ${v.webcam ? `<p class="note">Live view: ${esc(v.webcam.label)}</p>` : ""}
+       </div>`;
+  }
+
+  function refreshMarker(v) {
+    const status = currentStatus(v);
+    v.marker.options.className = `volcano-marker s-${status}`;
+    v.marker.setStyle({ fillColor: colors[status] });
+    const el = v.marker.getElement();
+    if (el) el.setAttribute("class", `leaflet-interactive volcano-marker s-${status}`);
+    if (v.marker.isPopupOpen()) {
+      v.marker.setPopupContent(popupHtml(v));
+      renderWiki(v);
+    }
+  }
+
+  volcanoes.forEach(v => {
+    const hand = !!v.fact;
+    v.marker = L.circleMarker([v.lat, v.lon], {
+      radius: hand ? 9 : 6,
       color: "#ffffff",
       weight: 2,
-      fillColor: STATUS[v.status].color,
-      fillOpacity: 0.95
+      fillColor: colors[v.status],
+      fillOpacity: 0.95,
+      className: `volcano-marker s-${v.status}`
+    }).addTo(map);
+    v.marker.bindPopup(() => popupHtml(v));
+    v.marker.on("popupopen", () => {
+      loadWiki(v).then(() => renderWiki(v));
     });
-    marker.bindTooltip(esc(v.name), { direction: "top", offset: [0, -6] });
-    marker.bindPopup(
-      `<div class="popup">
-         <h3>${esc(v.name)}</h3>
-         <p>${esc(v.country)} · about ${v.heightM.toLocaleString()} m tall</p>
-         <p class="status" style="color:${STATUS[v.status].color}">${STATUS[v.status].label}</p>
-         <p>${esc(v.fact)}</p>
-       </div>`
-    );
-    return marker;
   });
 
-  // Which statuses are currently shown.
-  const activeStatuses = new Set(Object.keys(STATUS));
+  // ---- Wikipedia: photo and background, fetched when a popup opens. ----
+  const WIKI_API = "https://en.wikipedia.org/w/api.php";
 
-  function countBy(status) {
-    return volcanoes.filter(v => v.status === status).length;
+  function normalize(s) {
+    return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   }
 
-  // Status filter buttons (double as the legend).
-  const filtersEl = document.getElementById("filters");
-  Object.entries(STATUS).forEach(([key, s]) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "filter";
-    btn.dataset.status = key;
-    btn.setAttribute("aria-pressed", "true");
-    btn.innerHTML =
-      `<span class="dot" style="background:${s.color}"></span>` +
-      `<span>${esc(s.label)}</span>` +
-      `<span class="count">${countBy(key)}</span>`;
+  // The word in the name most likely to appear in the article title (e.g. "Etna").
+  function keyWord(name) {
+    const words = name.split(/\s+/).filter(w => !/^(mount|mt\.?|st\.?)$/i.test(w));
+    return normalize(words.sort((a, b) => b.length - a.length)[0] || name);
+  }
+
+  async function loadWiki(v) {
+    if (v.wiki !== undefined) return v.wiki;
+    if (v.wikiPending) return v.wikiPending;
+    // Prefer the build-time snapshot (scripts/build_volcano_photos.py), when it exists.
+    const snap = window.VOLCANO_PHOTOS && window.VOLCANO_PHOTOS[v.n];
+    if (snap) {
+      // A disambiguation page lists unrelated things, so it is not the volcano's article.
+      v.wiki = /may (also )?refer to|is a disambiguation|most often refers/i.test(snap.extract || "") ? null : snap;
+      return v.wiki;
+    }
+    const params = new URLSearchParams({
+      action: "query", format: "json", origin: "*",
+      generator: "search", gsrsearch: `${v.name} volcano`, gsrlimit: "1",
+      prop: "extracts|pageimages|info", exintro: "1", explaintext: "1", exsentences: "3",
+      piprop: "thumbnail", pithumbsize: "640", inprop: "url"
+    });
+    v.wikiPending = (async () => {
+      try {
+        const res = await fetch(`${WIKI_API}?${params}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const page = data.query && Object.values(data.query.pages || {})[0];
+        if (!page || !normalize(page.title).includes(keyWord(v.name))) {
+          v.wiki = null; // no matching article found
+        } else {
+          v.wiki = {
+            title: page.title,
+            extract: page.extract || "",
+            thumb: page.thumbnail ? page.thumbnail.source : null,
+            url: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, "_"))}`
+          };
+        }
+      } catch (err) {
+        console.warn("Wikipedia lookup failed:", err);
+        // Leave v.wiki undefined so a later popup can try again.
+      } finally {
+        v.wikiPending = null;
+      }
+      return v.wiki;
+    })();
+    return v.wikiPending;
+  }
+
+  function renderWiki(v) {
+    const el = document.getElementById(`wiki-${v.idx}`);
+    if (!el) return;
+    if (v.wiki === undefined) {
+      el.innerHTML = `<p class="note">Background unavailable right now. Try again in a minute.</p>`;
+    } else if (v.wiki === null) {
+      el.innerHTML = `<p class="note">No Wikipedia article found for this volcano.</p>`;
+    } else {
+      const img = v.wiki.thumb ? `<img src="${esc(v.wiki.thumb)}" alt="Photo of ${esc(v.name)}">` : "";
+      el.innerHTML = `${img}<p>${esc(v.wiki.extract)}</p>` +
+        `<p><a href="${esc(v.wiki.url)}" target="_blank" rel="noopener">Read more on Wikipedia</a></p>` +
+        `<p class="credit">Text and photo from Wikipedia. Check the article for the photo's license.</p>`;
+    }
+  }
+
+  // ---- Satellite view for one volcano. ----
+  function selectBase(name) {
+    document.querySelectorAll(".leaflet-control-layers-base label").forEach(label => {
+      if (label.textContent.trim() === name) label.querySelector("input").click();
+    });
+  }
+
+  function showSatellite(v) {
+    selectBase("Satellite");
+    map.flyTo([v.lat, v.lon], 13, { duration: 1.2 });
+  }
+
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("[data-sat]");
+    if (!btn) return;
+    showSatellite(volcanoes[Number(btn.dataset.sat)]);
+  });
+
+  // ---- Banner: where the status comes from. ----
+  const banner = document.getElementById("banner");
+
+  function updateBanner() {
+    const withRecord = volcanoes.filter(v => v.db).length;
+    banner.textContent = `Status from the Smithsonian database, as of ${dbAsOf} · ${withRecord.toLocaleString()} volcanoes`;
+  }
+
+  // ---- Filters: status chips, a text search, and a list of matches. ----
+  const MAX_RESULTS = 60;
+  const activeStatuses = new Set(Object.keys(colors));
+  let query = "";
+  const searchInput = document.getElementById("search");
+  const countEl = document.getElementById("count");
+  const resultsEl = document.getElementById("results");
+
+  // Match the start of any word in the name or country, so "etna" does not match "Vietnam".
+  function matchesFilters(v) {
+    const q = normalize(query.trim());
+    const words = normalize(`${v.name} ${v.country || ""}`).split(/[\s,()\-]+/);
+    const textOk = !q || words.some(w => w.startsWith(q));
+    return activeStatuses.has(currentStatus(v)) && textOk;
+  }
+
+  function applyFilters() {
+    const shown = [];
+    volcanoes.forEach(v => {
+      if (matchesFilters(v)) {
+        if (!map.hasLayer(v.marker)) v.marker.addTo(map);
+        shown.push(v);
+      } else if (map.hasLayer(v.marker)) {
+        v.marker.remove();
+      }
+    });
+    countEl.textContent = `Showing ${shown.length.toLocaleString()} of ${volcanoes.length.toLocaleString()}`;
+    Object.keys(colors).forEach(s => {
+      const n = volcanoes.filter(v => currentStatus(v) === s).length;
+      document.querySelector(`.n[data-count="${s}"]`).textContent = n.toLocaleString();
+    });
+    const top = shown.slice(0, MAX_RESULTS);
+    resultsEl.innerHTML = top
+      .map(v => `<li><button type="button" data-index="${v.idx}"><span>${esc(v.name)}</span><span class="where">${esc(v.country)}</span></button></li>`)
+      .join("") + (shown.length > MAX_RESULTS
+        ? `<li class="more">${(shown.length - MAX_RESULTS).toLocaleString()} more. Refine your search to see them.</li>`
+        : "");
+  }
+
+  document.querySelectorAll(".chip").forEach(btn => {
     btn.addEventListener("click", () => {
-      if (activeStatuses.has(key)) activeStatuses.delete(key); else activeStatuses.add(key);
-      btn.setAttribute("aria-pressed", String(activeStatuses.has(key)));
+      const s = btn.dataset.status;
+      if (activeStatuses.has(s)) activeStatuses.delete(s); else activeStatuses.add(s);
+      btn.setAttribute("aria-pressed", String(activeStatuses.has(s)));
       applyFilters();
     });
-    filtersEl.appendChild(btn);
   });
 
-  // Show or hide markers, then refresh the list.
-  function applyFilters() {
-    volcanoes.forEach((v, i) => {
-      const show = activeStatuses.has(v.status);
-      const marker = markers[i];
-      if (show && !map.hasLayer(marker)) marker.addTo(map);
-      if (!show && map.hasLayer(marker)) marker.remove();
-    });
-    renderList();
-  }
+  searchInput.addEventListener("input", e => {
+    query = e.target.value;
+    applyFilters();
+  });
 
-  // Side list: volcanoes that pass the filter, sorted by name. Click to zoom and open the popup.
-  const listEl = document.getElementById("list");
-  const listItems = document.getElementById("list-items");
-  const toggleBtn = document.getElementById("toggle-list");
+  document.getElementById("reset").addEventListener("click", () => {
+    activeStatuses.clear();
+    Object.keys(colors).forEach(s => activeStatuses.add(s));
+    document.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", "true"));
+    query = "";
+    searchInput.value = "";
+    applyFilters();
+    map.setView([20, 0], 2);
+  });
 
-  function renderList() {
-    const shown = volcanoes
-      .map((v, i) => ({ v, i }))
-      .filter(({ v }) => activeStatuses.has(v.status))
-      .sort((a, b) => a.v.name.localeCompare(b.v.name));
-
-    listItems.innerHTML = shown.length
-      ? shown.map(({ v, i }) =>
-          `<li><button type="button" data-index="${i}">` +
-          `<span class="dot" style="background:${STATUS[v.status].color}"></span>` +
-          `<span class="name">${esc(v.name)}</span>` +
-          `<span class="country">${esc(v.country)}</span></button></li>`).join("")
-      : `<li class="empty">No volcanoes match the selected statuses.</li>`;
-  }
-
-  listItems.addEventListener("click", e => {
-    const btn = e.target.closest("button[data-index]");
+  resultsEl.addEventListener("click", e => {
+    const btn = e.target.closest("button");
     if (!btn) return;
-    const i = Number(btn.dataset.index);
-    const v = volcanoes[i];
-    map.setView([v.lat, v.lon], Math.max(map.getZoom(), 4));
-    markers[i].openPopup();
-  });
-
-  toggleBtn.addEventListener("click", () => {
-    const open = listEl.hidden;
-    listEl.hidden = !open;
-    toggleBtn.setAttribute("aria-expanded", String(open));
-    toggleBtn.textContent = open ? "Hide list" : "List volcanoes";
+    const v = volcanoes[Number(btn.dataset.index)];
+    map.flyTo([v.lat, v.lon], 5);
+    v.marker.openPopup();
   });
 
   applyFilters();
+  updateBanner();
 </script>
 </body>
 </html>
