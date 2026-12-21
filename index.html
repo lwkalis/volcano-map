@@ -100,6 +100,7 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="gvp-status.js"></script>
 <script>
   // Each volcano: name, country, height in meters (approximate), status, fun fact.
   // Status values: "erupting", "waking", "sleeping".
@@ -165,12 +166,12 @@
     const status = currentStatus(v);
     let note;
     if (v.live) {
-      note = `<p class="note">USGS alert: ${esc(v.live.alert)} (${esc(v.live.color)}), reported ${esc(v.live.sentUtc)} UTC. ` +
+      note = `<p class="note">${esc(v.live.source)}: ${esc(v.live.detail)}. ` +
              `<a href="${esc(v.live.url)}" target="_blank" rel="noopener">Source</a></p>`;
     } else if (v.usgsVnum) {
       note = `<p class="note">Live status unavailable. Showing sample status.</p>`;
     } else {
-      note = `<p class="note">Sample status. Not monitored by USGS.</p>`;
+      note = `<p class="note">Sample status. No live feed for this volcano yet.</p>`;
     }
     return `<div class="popup">
          <h3>${esc(v.name)}</h3>
@@ -204,6 +205,35 @@
 
   const banner = document.getElementById("banner");
 
+  // Smithsonian database snapshot (gvp-status.js), for volcanoes USGS does not cover.
+  function applyGvpSnapshot() {
+    if (!window.GVP_STATUS) return;
+    volcanoes.forEach(v => {
+      if (v.live) return;
+      const entry = window.GVP_STATUS.volcanoes.find(e => e.name === v.name);
+      if (!entry) return;
+      v.live = {
+        status: entry.status,
+        source: "Smithsonian database",
+        detail: `${entry.summary} (as of ${window.GVP_STATUS.asOf})`,
+        url: entry.url
+      };
+      refreshMarker(v);
+    });
+  }
+
+  function updateBanner(usgsCount) {
+    const parts = [];
+    if (usgsCount === null) parts.push("USGS feed unavailable");
+    else if (usgsCount > 0) parts.push(`USGS: ${usgsCount}`);
+    const gvpCount = volcanoes.filter(v => v.live && v.live.source === "Smithsonian database").length;
+    if (gvpCount > 0) parts.push(`Smithsonian database: ${gvpCount}`);
+    const sample = volcanoes.filter(v => !v.live).length;
+    if (sample > 0) parts.push(`${sample} sample`);
+    banner.textContent = `Live status · ${parts.join(" · ")}`;
+    banner.classList.add("live");
+  }
+
   async function fetchLiveStatus() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -222,22 +252,21 @@
         if (!status) return;
         v.live = {
           status,
-          alert: entry.alert_level,
-          color: entry.color_code,
-          sentUtc: entry.sent_utc,
+          source: "USGS",
+          detail: `alert ${entry.alert_level} (${entry.color_code}), reported ${entry.sent_utc} UTC`,
           url: entry.notice_url
         };
         matched++;
         refreshMarker(v);
       });
+      applyGvpSnapshot();
       applyFilters();
-
-      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      banner.textContent = `Live USGS status for ${matched} volcano${matched === 1 ? "" : "es"} · checked ${time}`;
-      banner.classList.add("live");
+      updateBanner(matched);
     } catch (err) {
       console.warn("Live status unavailable:", err);
-      banner.textContent = "Sample data · live USGS feed unavailable";
+      applyGvpSnapshot();
+      applyFilters();
+      updateBanner(null);
     } finally {
       clearTimeout(timer);
     }
@@ -308,6 +337,7 @@
     v.marker.openPopup();
   });
 
+  applyGvpSnapshot();
   applyFilters();
   fetchLiveStatus();
 </script>
