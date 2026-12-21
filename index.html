@@ -14,12 +14,27 @@
     padding: 6px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
     max-width: 92%; text-align: center;
   }
-  .legend {
+  .panel {
     position: absolute; bottom: 24px; left: 12px; z-index: 1000; background: #fff;
     border-radius: 8px; padding: 10px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+    width: 240px; box-sizing: border-box; max-height: calc(100% - 80px); overflow-y: auto;
   }
-  .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; }
+  .panel input[type="search"] {
+    width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 14px;
+    border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px;
+  }
+  .chip {
+    display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0; padding: 5px 8px;
+    background: #f5f5f5; border: 1px solid #ddd; border-radius: 6px; font: inherit; text-align: left; cursor: pointer;
+  }
+  .chip[aria-pressed="false"] { opacity: .45; }
+  .count { display: flex; justify-content: space-between; align-items: center; color: #555; font-size: 13px; margin: 8px 0 4px; }
+  .link-btn { background: none; border: 0; padding: 0; color: #1a4fa0; font: inherit; font-size: 13px; cursor: pointer; }
+  .results { list-style: none; margin: 0; padding: 0; }
+  .results button {
+    width: 100%; background: none; border: 0; padding: 4px 2px; font: inherit; text-align: left; color: #1a4fa0; cursor: pointer;
+  }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; flex: none; }
   .popup h3 { margin: 0 0 4px; font-size: 18px; }
   .popup p { margin: 4px 0; font-size: 14px; }
   .status { font-weight: bold; }
@@ -28,10 +43,13 @@
 <body>
 <div id="map"></div>
 <div class="banner" id="banner">Loading live status…</div>
-<div class="legend">
-  <div><span class="dot" style="background:#e53935"></span>Erupting now</div>
-  <div><span class="dot" style="background:#fb8c00"></span>Waking up</div>
-  <div><span class="dot" style="background:#9e9e9e"></span>Sleeping</div>
+<div class="panel">
+  <input type="search" id="search" placeholder="Search name or country" aria-label="Search volcanoes">
+  <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="background:#e53935"></span>Erupting now</button>
+  <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="background:#fb8c00"></span>Waking up</button>
+  <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot" style="background:#9e9e9e"></span>Sleeping</button>
+  <div class="count"><span id="count"></span><button class="link-btn" id="reset" type="button">Reset</button></div>
+  <ul class="results" id="results"></ul>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -72,10 +90,18 @@
 
   const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
 
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  const streetMap = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 18,
     attribution: "&copy; OpenStreetMap contributors"
   }).addTo(map);
+
+  // Satellite imagery (Esri World Imagery). Free to display with attribution.
+  const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxZoom: 18,
+    attribution: "Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+  });
+
+  L.control.layers({ "Street map": streetMap, "Satellite": satellite }, null, { position: "topright" }).addTo(map);
 
   // USGS color codes -> our three statuses. Anything else keeps the sample status.
   const usgsColorToStatus = { RED: "erupting", ORANGE: "erupting", YELLOW: "waking", GREEN: "sleeping" };
@@ -153,6 +179,7 @@
         matched++;
         refreshMarker(v);
       });
+      applyFilters();
 
       const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       banner.textContent = `Live status from USGS (${matched} volcano${matched === 1 ? "" : "es"}), checked ${time}. Others show sample data.`;
@@ -164,6 +191,68 @@
     }
   }
 
+  // Filters: status chips, a text search, and a list of matches.
+  const activeStatuses = new Set(Object.keys(colors));
+  let query = "";
+  const searchInput = document.getElementById("search");
+  const countEl = document.getElementById("count");
+  const resultsEl = document.getElementById("results");
+
+  function matchesFilters(v) {
+    const q = query.trim().toLowerCase();
+    const textOk = !q || v.name.toLowerCase().includes(q) || v.country.toLowerCase().includes(q);
+    return activeStatuses.has(currentStatus(v)) && textOk;
+  }
+
+  function applyFilters() {
+    const shown = [];
+    volcanoes.forEach(v => {
+      if (matchesFilters(v)) {
+        if (!map.hasLayer(v.marker)) v.marker.addTo(map);
+        shown.push(v);
+      } else if (map.hasLayer(v.marker)) {
+        v.marker.remove();
+      }
+    });
+    countEl.textContent = `Showing ${shown.length} of ${volcanoes.length}`;
+    resultsEl.innerHTML = shown
+      .map(v => `<li><button type="button" data-index="${volcanoes.indexOf(v)}">${esc(v.name)}, ${esc(v.country)}</button></li>`)
+      .join("");
+  }
+
+  document.querySelectorAll(".chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const s = btn.dataset.status;
+      if (activeStatuses.has(s)) activeStatuses.delete(s); else activeStatuses.add(s);
+      btn.setAttribute("aria-pressed", String(activeStatuses.has(s)));
+      applyFilters();
+    });
+  });
+
+  searchInput.addEventListener("input", e => {
+    query = e.target.value;
+    applyFilters();
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    activeStatuses.clear();
+    Object.keys(colors).forEach(s => activeStatuses.add(s));
+    document.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", "true"));
+    query = "";
+    searchInput.value = "";
+    applyFilters();
+    map.setView([20, 0], 2);
+  });
+
+  resultsEl.addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const v = volcanoes[Number(btn.dataset.index)];
+    map.flyTo([v.lat, v.lon], 5);
+    v.marker.openPopup();
+  });
+
+  applyFilters();
   fetchLiveStatus();
 </script>
 </body>
