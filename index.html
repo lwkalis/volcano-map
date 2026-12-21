@@ -27,7 +27,7 @@
 </head>
 <body>
 <div id="map"></div>
-<div class="banner">Sample data for learning. Live eruption status is coming soon.</div>
+<div class="banner" id="banner">Loading live status…</div>
 <div class="legend">
   <div><span class="dot" style="background:#e53935"></span>Erupting now</div>
   <div><span class="dot" style="background:#fb8c00"></span>Waking up</div>
@@ -38,12 +38,14 @@
 <script>
   // Each volcano: name, country, height in meters (approximate), status, fun fact.
   // Status values: "erupting", "waking", "sleeping".
+  // usgsVnum (optional): the Smithsonian volcano number used by the USGS feed.
+  // Only volcanoes with a usgsVnum get live status; the rest keep their sample status.
   const volcanoes = [
-    { name: "Kīlauea", country: "USA (Hawaii)", lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping",
+    { name: "Kīlauea", country: "USA (Hawaii)", lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping", usgsVnum: "332010",
       fact: "One of the most active volcanoes on Earth. Its lava often flows slowly into the sea." },
     { name: "Mount Etna", country: "Italy", lat: 37.751, lon: 14.995, heightM: 3357, status: "sleeping",
       fact: "One of the most active volcanoes in Europe. Its ash can drift over nearby towns." },
-    { name: "Mount St. Helens", country: "USA", lat: 46.200, lon: -122.180, heightM: 2549, status: "sleeping",
+    { name: "Mount St. Helens", country: "USA", lat: 46.200, lon: -122.180, heightM: 2549, status: "sleeping", usgsVnum: "321050",
       fact: "In 1980 it blew off the top of its own mountain in a huge sideways blast." },
     { name: "Mount Fuji", country: "Japan", lat: 35.361, lon: 138.727, heightM: 3776, status: "sleeping",
       fact: "Japan's tallest mountain. It last erupted in 1707." },
@@ -75,24 +77,94 @@
     attribution: "&copy; OpenStreetMap contributors"
   }).addTo(map);
 
+  // USGS color codes -> our three statuses. Anything else keeps the sample status.
+  const usgsColorToStatus = { RED: "erupting", ORANGE: "erupting", YELLOW: "waking", GREEN: "sleeping" };
+  const USGS_URL = "https://volcanoes.usgs.gov/hans-public/api/volcano/getMonitoredVolcanoes";
+  const TIMEOUT_MS = 8000;
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function currentStatus(v) {
+    return v.live ? v.live.status : v.status;
+  }
+
+  function popupHtml(v) {
+    const status = currentStatus(v);
+    let note;
+    if (v.live) {
+      note = `<p>USGS alert: ${esc(v.live.alert)} (${esc(v.live.color)}), reported ${esc(v.live.sentUtc)} UTC. ` +
+             `<a href="${esc(v.live.url)}" target="_blank" rel="noopener">Source</a></p>`;
+    } else if (v.usgsVnum) {
+      note = `<p><em>Live status unavailable. Showing sample status.</em></p>`;
+    } else {
+      note = `<p><em>Sample status. Not monitored by USGS.</em></p>`;
+    }
+    return `<div class="popup">
+         <h3>${esc(v.name)}</h3>
+         <p>${esc(v.country)} · about ${v.heightM.toLocaleString()} m tall</p>
+         <p class="status" style="color:${colors[status]}">${labels[status]}</p>
+         ${note}
+         <p>${esc(v.fact)}</p>
+       </div>`;
+  }
+
+  function refreshMarker(v) {
+    const status = currentStatus(v);
+    v.marker.setStyle({ fillColor: colors[status] });
+    v.marker.setPopupContent(popupHtml(v));
+  }
+
   volcanoes.forEach(v => {
-    const marker = L.circleMarker([v.lat, v.lon], {
+    v.marker = L.circleMarker([v.lat, v.lon], {
       radius: 9,
       color: "#ffffff",
       weight: 2,
       fillColor: colors[v.status],
       fillOpacity: 0.95
     }).addTo(map);
-
-    marker.bindPopup(
-      `<div class="popup">
-         <h3>${v.name}</h3>
-         <p>${v.country} · about ${v.heightM.toLocaleString()} m tall</p>
-         <p class="status" style="color:${colors[v.status]}">${labels[v.status]}</p>
-         <p>${v.fact}</p>
-       </div>`
-    );
+    v.marker.bindPopup(() => popupHtml(v));
   });
+
+  const banner = document.getElementById("banner");
+
+  async function fetchLiveStatus() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const response = await fetch(USGS_URL, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error("Unexpected response shape");
+
+      let matched = 0;
+      volcanoes.forEach(v => {
+        if (!v.usgsVnum) return;
+        const entry = data.find(e => String(e.vnum) === v.usgsVnum);
+        if (!entry) return;
+        const status = usgsColorToStatus[entry.color_code];
+        if (!status) return;
+        v.live = {
+          status,
+          alert: entry.alert_level,
+          color: entry.color_code,
+          sentUtc: entry.sent_utc,
+          url: entry.notice_url
+        };
+        matched++;
+        refreshMarker(v);
+      });
+
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      banner.textContent = `Live status from USGS (${matched} volcano${matched === 1 ? "" : "es"}), checked ${time}. Others show sample data.`;
+    } catch (err) {
+      console.warn("Live status unavailable:", err);
+      banner.textContent = "Sample data (live USGS feed unavailable).";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  fetchLiveStatus();
 </script>
 </body>
 </html>
