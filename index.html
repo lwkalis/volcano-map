@@ -6,38 +6,88 @@
 <title>Volcano Map</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
+  * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #map { position: absolute; inset: 0; }
+
   .banner {
     position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
     z-index: 1000; background: #fff8e1; border: 1px solid #f0c36d; border-radius: 8px;
     padding: 6px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
     max-width: 92%; text-align: center;
   }
-  .legend {
-    position: absolute; bottom: 24px; left: 12px; z-index: 1000; background: #fff;
-    border-radius: 8px; padding: 10px 12px; font-size: 14px; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+
+  .panel {
+    position: absolute; z-index: 1000; background: #fff; border-radius: 8px;
+    box-shadow: 0 2px 6px rgba(0,0,0,.2); font-size: 14px; color: #222;
   }
-  .legend div { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; }
+
+  /* Status filters (also serve as the legend) */
+  .legend { bottom: 24px; left: 12px; padding: 10px 12px; }
+  .legend-title { font-weight: 600; margin: 0 0 4px; }
+  .filter {
+    display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0;
+    padding: 4px 6px; border: 1px solid transparent; border-radius: 6px;
+    background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  }
+  .filter:hover { background: #f5f5f5; }
+  .filter[aria-pressed="false"] { opacity: .45; }
+  .filter .count { margin-left: auto; color: #666; font-size: 12px; }
+
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 2px #333; flex: none; }
+
+  button:focus-visible, .toggle:focus-visible { outline: 2px solid #1565c0; outline-offset: 2px; }
+
+  /* Toggle + list */
+  .toggle {
+    top: 12px; right: 12px; padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px;
+    background: #fff; font: inherit; color: #222; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.2);
+  }
+  .list { top: 60px; right: 12px; width: 260px; max-height: calc(100% - 160px); overflow: auto; padding: 8px; }
+  .list[hidden] { display: none; }
+  .list ul { list-style: none; margin: 0; padding: 0; }
+  .list li button {
+    width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px;
+    border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  }
+  .list li button:hover { background: #f5f5f5; }
+  .list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .country { color: #666; font-size: 12px; }
+  .empty { color: #666; padding: 6px; }
+
+  /* Popup */
   .popup h3 { margin: 0 0 4px; font-size: 18px; }
   .popup p { margin: 4px 0; font-size: 14px; }
   .status { font-weight: bold; }
+
+  /* Small screens: legend and toggle move under the banner, list becomes a bottom sheet */
+  @media (max-width: 600px) {
+    .banner { top: 6px; font-size: 12px; padding: 4px 8px; }
+    .legend { top: 44px; bottom: auto; left: 8px; padding: 6px 8px; font-size: 12px; }
+    .legend-title { display: none; }
+    .toggle { top: 44px; right: 8px; padding: 6px 10px; font-size: 13px; }
+    .list { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 40%; }
+  }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div class="banner">Sample data for learning. Live eruption status is coming soon.</div>
-<div class="legend">
-  <div><span class="dot" style="background:#e53935"></span>Erupting now</div>
-  <div><span class="dot" style="background:#fb8c00"></span>Waking up</div>
-  <div><span class="dot" style="background:#9e9e9e"></span>Sleeping</div>
+
+<div class="panel legend" role="group" aria-label="Filter by status">
+  <p class="legend-title">Show</p>
+  <div id="filters"></div>
+</div>
+
+<button class="panel toggle" id="toggle-list" type="button" aria-expanded="false" aria-controls="list">List volcanoes</button>
+<div class="panel list" id="list" hidden>
+  <ul id="list-items"></ul>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-  // Each volcano: name, country, height in meters (approximate), status, fun fact.
-  // Status values: "erupting", "waking", "sleeping".
+  // Each volcano: name, country, height in meters (approximate), lat/lon, status, fun fact.
+  // Status values: "erupting", "waking", "sleeping". Statuses are sample placeholders for now.
   const volcanoes = [
     { name: "Kīlauea", country: "USA (Hawaii)", lat: 19.421, lon: -155.287, heightM: 1247, status: "sleeping",
       fact: "One of the most active volcanoes on Earth. Its lava often flows slowly into the sea." },
@@ -62,11 +112,28 @@
     { name: "Nyiragongo", country: "DR Congo", lat: -1.520, lon: 29.250, heightM: 3470, status: "sleeping",
       fact: "It has one of the largest lava lakes in the world." },
     { name: "Mount Kilimanjaro", country: "Tanzania", lat: -3.076, lon: 37.353, heightM: 5895, status: "sleeping",
-      fact: "The tallest mountain in Africa. It is a volcano that has been quiet for a very long time." }
+      fact: "The tallest mountain in Africa. It is a volcano that has been quiet for a very long time." },
+    { name: "Eyjafjallajökull", country: "Iceland", lat: 63.630, lon: -19.620, heightM: 1651, status: "sleeping",
+      fact: "Its 2010 eruption sent an ash cloud over Europe that grounded flights for days." },
+    { name: "Mount Rainier", country: "USA", lat: 46.853, lon: -121.760, heightM: 4392, status: "sleeping",
+      fact: "The most heavily glaciated peak in the contiguous United States." },
+    { name: "Krakatoa", country: "Indonesia", lat: -6.102, lon: 105.423, heightM: 813, status: "sleeping",
+      fact: "Its 1883 eruption was heard about 4,800 km away and set off tsunamis that killed over 30,000 people." },
+    { name: "Mount Merapi", country: "Indonesia", lat: -7.540, lon: 110.446, heightM: 2910, status: "sleeping",
+      fact: "One of Indonesia's most active volcanoes, it sits close to the city of Yogyakarta." },
+    { name: "Mount Redoubt", country: "USA (Alaska)", lat: 60.485, lon: -152.742, heightM: 3108, status: "sleeping",
+      fact: "Its 2009 eruptions sent ash across south-central Alaska and disrupted air travel." }
   ];
 
-  const colors = { erupting: "#e53935", waking: "#fb8c00", sleeping: "#9e9e9e" };
-  const labels = { erupting: "Erupting now", waking: "Waking up", sleeping: "Sleeping" };
+  const STATUS = {
+    erupting: { color: "#e53935", label: "Erupting now" },
+    waking:   { color: "#fb8c00", label: "Waking up" },
+    sleeping: { color: "#9e9e9e", label: "Sleeping" }
+  };
+
+  // Escape text before putting it into HTML (popups, tooltips, list).
+  const esc = s => String(s).replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
 
@@ -75,24 +142,102 @@
     attribution: "&copy; OpenStreetMap contributors"
   }).addTo(map);
 
-  volcanoes.forEach(v => {
+  // One marker per volcano, keyed by its index in the array.
+  const markers = volcanoes.map(v => {
     const marker = L.circleMarker([v.lat, v.lon], {
       radius: 9,
       color: "#ffffff",
       weight: 2,
-      fillColor: colors[v.status],
+      fillColor: STATUS[v.status].color,
       fillOpacity: 0.95
-    }).addTo(map);
-
+    });
+    marker.bindTooltip(esc(v.name), { direction: "top", offset: [0, -6] });
     marker.bindPopup(
       `<div class="popup">
-         <h3>${v.name}</h3>
-         <p>${v.country} · about ${v.heightM.toLocaleString()} m tall</p>
-         <p class="status" style="color:${colors[v.status]}">${labels[v.status]}</p>
-         <p>${v.fact}</p>
+         <h3>${esc(v.name)}</h3>
+         <p>${esc(v.country)} · about ${v.heightM.toLocaleString()} m tall</p>
+         <p class="status" style="color:${STATUS[v.status].color}">${STATUS[v.status].label}</p>
+         <p>${esc(v.fact)}</p>
        </div>`
     );
+    return marker;
   });
+
+  // Which statuses are currently shown.
+  const activeStatuses = new Set(Object.keys(STATUS));
+
+  function countBy(status) {
+    return volcanoes.filter(v => v.status === status).length;
+  }
+
+  // Status filter buttons (double as the legend).
+  const filtersEl = document.getElementById("filters");
+  Object.entries(STATUS).forEach(([key, s]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "filter";
+    btn.dataset.status = key;
+    btn.setAttribute("aria-pressed", "true");
+    btn.innerHTML =
+      `<span class="dot" style="background:${s.color}"></span>` +
+      `<span>${esc(s.label)}</span>` +
+      `<span class="count">${countBy(key)}</span>`;
+    btn.addEventListener("click", () => {
+      if (activeStatuses.has(key)) activeStatuses.delete(key); else activeStatuses.add(key);
+      btn.setAttribute("aria-pressed", String(activeStatuses.has(key)));
+      applyFilters();
+    });
+    filtersEl.appendChild(btn);
+  });
+
+  // Show or hide markers, then refresh the list.
+  function applyFilters() {
+    volcanoes.forEach((v, i) => {
+      const show = activeStatuses.has(v.status);
+      const marker = markers[i];
+      if (show && !map.hasLayer(marker)) marker.addTo(map);
+      if (!show && map.hasLayer(marker)) marker.remove();
+    });
+    renderList();
+  }
+
+  // Side list: volcanoes that pass the filter, sorted by name. Click to zoom and open the popup.
+  const listEl = document.getElementById("list");
+  const listItems = document.getElementById("list-items");
+  const toggleBtn = document.getElementById("toggle-list");
+
+  function renderList() {
+    const shown = volcanoes
+      .map((v, i) => ({ v, i }))
+      .filter(({ v }) => activeStatuses.has(v.status))
+      .sort((a, b) => a.v.name.localeCompare(b.v.name));
+
+    listItems.innerHTML = shown.length
+      ? shown.map(({ v, i }) =>
+          `<li><button type="button" data-index="${i}">` +
+          `<span class="dot" style="background:${STATUS[v.status].color}"></span>` +
+          `<span class="name">${esc(v.name)}</span>` +
+          `<span class="country">${esc(v.country)}</span></button></li>`).join("")
+      : `<li class="empty">No volcanoes match the selected statuses.</li>`;
+  }
+
+  listItems.addEventListener("click", e => {
+    const btn = e.target.closest("button[data-index]");
+    if (!btn) return;
+    const i = Number(btn.dataset.index);
+    const v = volcanoes[i];
+    map.setView([v.lat, v.lon], Math.max(map.getZoom(), 4));
+    markers[i].openPopup();
+  });
+
+  toggleBtn.addEventListener("click", () => {
+    const open = listEl.hidden;
+    listEl.hidden = !open;
+    toggleBtn.setAttribute("aria-expanded", String(open));
+    toggleBtn.textContent = open ? "Hide list" : "List volcanoes";
+  });
+
+  applyFilters();
 </script>
 </body>
 </html>
