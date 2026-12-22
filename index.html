@@ -3,111 +3,169 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05070d">
 <title>Volcano Map</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl.css">
 <style>
-  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  :root {
+    color-scheme: dark;
+    --erupting: #ff5a36; --waking: #ffb52e; --sleeping: #aab4c3;
+    --text: #eef2f8; --muted: #a3adbd; --line: rgba(255,255,255,.1); --link: #8ec5ff;
+    --glass: rgba(13,18,29,.8); --raised: rgba(255,255,255,.06); --raised-hover: rgba(255,255,255,.12);
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070d; color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #stars { position: fixed; inset: 0; width: 100%; height: 100%;
+    background: radial-gradient(ellipse at 60% 45%, #101a30 0%, #080c17 45%, #04060b 100%); }
   #map { position: absolute; inset: 0; }
+  /* The atmosphere: a soft halo behind the globe and a thin bright rim on it. MapLibre's own
+     atmosphere covers the markers with haze, so these are drawn here. --r is the globe's radius. */
+  #halo, #rim { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; will-change: transform; }
+  #halo { background: radial-gradient(closest-side, rgba(96,170,255,.75) 0 78%, rgba(74,144,255,.32) 84%, rgba(56,120,255,.1) 92%, transparent 100%); }
+  #rim { background: radial-gradient(closest-side, transparent 80%, rgba(110,180,255,.16) 92%, rgba(165,214,255,.6) 100%); }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+  .glass {
+    background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border: 1px solid var(--line); box-shadow: 0 10px 34px rgba(0,0,0,.45); box-sizing: border-box;
+  }
   .banner {
-    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
-    z-index: 1000; background: rgba(255,255,255,.92); backdrop-filter: blur(6px);
-    border-radius: 999px; padding: 7px 14px 7px 12px; font-size: 13px; color: #333;
-    box-shadow: 0 4px 14px rgba(0,0,0,.18); max-width: 92%; text-align: center; box-sizing: border-box;
-    display: flex; align-items: center; gap: 8px;
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5;
+    border-radius: 999px; padding: 8px 16px; font-size: 13px; color: var(--muted);
+    max-width: calc(100% - 500px); text-align: center;
   }
+  .base-switch { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; gap: 2px; padding: 3px; border-radius: 12px; }
+  .base-switch button { border: 0; background: none; padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .base-switch .icon { display: flex; align-items: center; border-left: 1px solid var(--line); border-radius: 0 9px 9px 0; }
+  .icon.playing .play, .icon:not(.playing) .pause { display: none; }
+  .base-switch button:hover { color: var(--text); }
+  .base-switch button[aria-pressed="true"] { background: rgba(255,255,255,.16); color: var(--text); }
+
   .panel {
-    position: absolute; bottom: 24px; left: 12px; z-index: 1000;
-    background: rgba(255,255,255,.96); backdrop-filter: blur(6px);
-    border-radius: 14px; padding: 14px; font-size: 14px; color: #222;
-    box-shadow: 0 8px 24px rgba(0,0,0,.18); width: 252px; box-sizing: border-box;
-    max-height: calc(100% - 90px); overflow-y: auto;
+    position: absolute; bottom: 24px; left: 12px; z-index: 6; width: 264px;
+    border-radius: 16px; font-size: 14px; max-height: calc(100% - 130px);
+    display: flex; flex-direction: column; overflow: hidden;
   }
-  .panel h1 { margin: 0 0 10px; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+  .panel h1 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+  .panel-toggle {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; flex: none;
+    background: none; border: 0; padding: 14px; text-align: left; font-weight: 700; cursor: pointer;
+  }
+  .panel-toggle:focus-visible { outline-offset: -3px; border-radius: 16px; }
+  .panel-toggle svg { transition: transform .2s; color: var(--muted); }
+  .panel-toggle[aria-expanded="false"] svg { transform: rotate(180deg); }
+  .panel-body { padding: 0 14px 14px; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+  .panel-body[hidden] { display: none; }
   .panel input[type="search"] {
-    width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; font-size: 14px;
-    border: 1px solid #e0e0e0; border-radius: 10px; background: #fafafa; outline: none;
-    margin-bottom: 10px;
+    width: 100%; box-sizing: border-box; padding: 9px 11px; margin: 2px 0 10px;
+    border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.3);
   }
-  .panel input[type="search"]:focus { border-color: #90a4ae; background: #fff; }
+  .panel input[type="search"]::placeholder { color: var(--muted); }
   .chip {
     display: flex; align-items: center; gap: 10px; width: 100%; margin: 5px 0; padding: 8px 10px;
-    background: #fff; border: 1px solid #e6e6e6; border-radius: 10px; font: inherit; text-align: left;
-    cursor: pointer; transition: background .15s, border-color .15s, opacity .15s;
+    background: var(--raised); border: 1px solid var(--line); border-radius: 10px; text-align: left;
+    cursor: pointer; transition: background .15s, opacity .15s;
   }
-  .chip:hover { background: #f7f7f7; }
+  .chip:hover { background: var(--raised-hover); }
   .chip[aria-pressed="false"] { opacity: .45; }
   .chip .label { flex: 1; }
-  .chip .n { color: #888; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .count {
-    display: flex; justify-content: space-between; align-items: center;
-    color: #666; font-size: 12px; margin: 10px 2px 6px;
-  }
-  .link-btn { background: none; border: 0; padding: 0; color: #3a6fd8; font: inherit; font-size: 12px; cursor: pointer; }
+  .chip .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; margin: 0 2px; background: var(--c); box-shadow: 0 0 9px 2px var(--c); }
+  .dot.quiet { box-shadow: none; opacity: .75; }
+  .count { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; margin: 10px 2px 6px; }
+  .link-btn { background: none; border: 0; padding: 0; color: var(--link); font-size: 12px; cursor: pointer; }
   .link-btn:hover { text-decoration: underline; }
-  .results { list-style: none; margin: 0; padding: 0; border-top: 1px solid #eee; }
-  .results li { border-bottom: 1px solid #f1f1f1; }
+  .results { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .results li { border-bottom: 1px solid rgba(255,255,255,.05); }
   .results button {
-    width: 100%; background: none; border: 0; padding: 7px 4px; font: inherit; font-size: 13px;
-    text-align: left; color: #222; cursor: pointer; display: flex; justify-content: space-between; gap: 6px;
+    width: 100%; background: none; border: 0; padding: 8px 4px; font-size: 13px; border-radius: 6px;
+    text-align: left; cursor: pointer; display: flex; justify-content: space-between; gap: 6px;
   }
-  .results button:hover { color: #3a6fd8; background: #f5f8ff; }
-  .results .where { color: #999; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .results .more { color: #888; font-size: 12px; padding: 8px 4px; }
-  .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); flex: none; }
+  .results button:hover { background: var(--raised); }
+  .results button:focus-visible { outline-offset: -2px; }
+  .results .where { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .results .more { color: var(--muted); font-size: 12px; padding: 8px 4px; }
 
-  /* Map markers: soft glow, and a pulse ring on erupting volcanoes. */
-  .volcano-marker { filter: drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
-  .volcano-marker.s-erupting { animation: pulse 1.6s ease-out infinite; }
-  @keyframes pulse {
-    0% { stroke-opacity: .9; stroke-width: 2; }
-    70% { stroke-opacity: 0; stroke-width: 12; }
-    100% { stroke-opacity: 0; stroke-width: 12; }
+  /* MapLibre's own controls and popup, restyled to match. */
+  .maplibregl-ctrl-group { background: var(--glass) !important; border: 1px solid var(--line); border-radius: 12px !important; overflow: hidden; }
+  .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important; }
+  .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: invert(1); }
+  .maplibregl-ctrl.maplibregl-ctrl-attrib { background: rgba(5,7,13,.65); color: var(--muted); }
+  .maplibregl-ctrl-attrib a { color: var(--muted) !important; }
+  .maplibregl-ctrl-attrib-button { filter: invert(1); }
+  .maplibregl-popup { z-index: 4; }
+  .maplibregl-popup-content {
+    background: rgba(13,18,29,.92); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border: 1px solid var(--line); border-radius: 16px; padding: 0; box-shadow: 0 14px 44px rgba(0,0,0,.55); overflow: hidden;
   }
+  .maplibregl-popup-tip { border-top-color: rgba(13,18,29,.92) !important; }
+  .maplibregl-popup-close-button {
+    top: 9px; right: 9px; width: 28px; height: 28px; border-radius: 50%; font-size: 18px; line-height: 1;
+    background: rgba(13,18,29,.85); color: var(--text); z-index: 1;
+  }
+  .maplibregl-popup-close-button:hover { background: #2a3345; }
 
-  .popup { width: 260px; }
-  .popup h3 { margin: 0 0 2px; font-size: 18px; letter-spacing: -.01em; }
-  .popup .place { margin: 0 0 8px; color: #666; font-size: 13px; }
-  .popup p { margin: 6px 0; font-size: 13px; line-height: 1.4; color: #333; }
-  .popup .note { color: #777; font-size: 12px; }
-  .popup a { color: #3a6fd8; }
-  .popup .fact { color: #444; border-top: 1px solid #eee; padding-top: 8px; }
-  .popup h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #888; }
-  .popup ul { margin: 0; padding: 0; list-style: none; font-size: 13px; color: #333; }
-  .popup li { padding: 3px 0; border-bottom: 1px solid #f3f3f3; display: flex; justify-content: space-between; }
+  .popup { width: 292px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 16px; overflow-y: auto;
+    max-height: var(--popup-max, 440px); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text); scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+  .popup h3 { margin: 0 30px 2px 0; font-size: 19px; line-height: 1.2; letter-spacing: -.01em; }
+  .popup .place { margin: 0 0 8px; color: var(--muted); }
+  .popup p { margin: 6px 0; }
+  .popup .note { color: var(--muted); font-size: 12px; }
+  .popup a { color: var(--link); }
+  .popup .fact { border-top: 1px solid var(--line); padding-top: 8px; }
+  .popup h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
+  .popup ul { margin: 0; padding: 0; list-style: none; }
+  .popup li { padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.06); display: flex; justify-content: space-between; }
   /* Fixed height reserves the space before the photo loads, so the popup does not grow afterward. */
-  .popup .wiki img { width: 100%; height: 150px; object-fit: cover; border-radius: 8px; margin: 6px 0 4px; display: block; }
-  .popup .wiki .credit { color: #999; font-size: 11px; }
-  .badge {
-    display: inline-block; padding: 2px 9px; border-radius: 999px; color: #fff;
-    font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  .popup .wiki img { width: 100%; height: 150px; object-fit: cover; border-radius: 10px; margin: 6px 0 4px; display: block; }
+  .popup .wiki .credit { color: var(--muted); font-size: 11px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; color: #14100c; font-size: 12px; font-weight: 700; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; }
+  .popup .action {
+    flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--raised);
+    font-size: 13px; color: var(--text); cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box;
   }
-  .actions { display: flex; gap: 8px; margin-top: 10px; }
-  .action {
-    flex: 1; padding: 7px 8px; border-radius: 8px; border: 1px solid #d5d9e0; background: #f7f9fc;
-    font: inherit; font-size: 13px; color: #1f2d3d; cursor: pointer;
+  .popup .action:hover { background: var(--raised-hover); }
+
+  @media (max-width: 640px) {
+    .banner { top: 60px; max-width: calc(100% - 24px); padding: 5px 12px; font-size: 12px; white-space: nowrap; }
+    .banner .long { display: none; }
+    .panel { left: 12px; right: 12px; bottom: 60px; width: auto; max-height: 58%; } /* leaves room for the map credits */
+    .maplibregl-ctrl-attrib { font-size: 10px; line-height: 1.4; }
+    .panel input[type="search"] { font-size: 16px; } /* smaller text makes iPhones zoom the page */
+    .results button { padding: 11px 4px; }
   }
-  .action:hover { background: #eef3fb; }
-  a.action { display: block; text-align: center; text-decoration: none; box-sizing: border-box; color: #1f2d3d; }
-  .leaflet-popup-content-wrapper { border-radius: 12px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
+<canvas id="stars" aria-hidden="true"></canvas>
+<div id="halo" aria-hidden="true"></div>
 <div id="map"></div>
-<div class="banner" id="banner">Loading status…</div>
-<div class="panel">
-  <h1>Volcanoes</h1>
-  <input type="search" id="search" placeholder="Search name or country" aria-label="Search volcanoes">
-  <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="background:#e53935"></span><span class="label">Active</span><span class="n" data-count="erupting"></span></button>
-  <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="background:#fb8c00"></span><span class="label">Sleeping</span><span class="n" data-count="waking"></span></button>
-  <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot" style="background:#9e9e9e"></span><span class="label">Dormant</span><span class="n" data-count="sleeping"></span></button>
-  <div class="count"><span id="count"></span><button class="link-btn" id="reset" type="button">Reset</button></div>
-  <ul class="results" id="results"></ul>
+<div class="banner glass" id="banner" role="status">Loading the globe…</div>
+<div class="base-switch glass" role="group" aria-label="Map style">
+  <button type="button" data-base="satellite" aria-pressed="true">Satellite</button>
+  <button type="button" data-base="street" aria-pressed="false">Street map</button>
+  <button type="button" id="motion" class="icon"><svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path class="play" d="M3 1.5v11l9-5.5z"/><path class="pause" d="M3 2h3v10H3zM8 2h3v10H8z"/></svg></button>
+</div>
+<div class="panel glass">
+  <h1><button class="panel-toggle" id="panel-toggle" type="button" aria-expanded="true" aria-controls="panel-body">Volcanoes
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg></button></h1>
+  <div class="panel-body" id="panel-body">
+    <input type="search" id="search" placeholder="Search name or country" aria-label="Search volcanoes">
+    <button class="chip" type="button" data-status="erupting" aria-pressed="true"><span class="dot" style="--c:var(--erupting)"></span><span class="label">Active</span><span class="n" data-count="erupting"></span></button>
+    <button class="chip" type="button" data-status="waking" aria-pressed="true"><span class="dot" style="--c:var(--waking)"></span><span class="label">Sleeping</span><span class="n" data-count="waking"></span></button>
+    <button class="chip" type="button" data-status="sleeping" aria-pressed="true"><span class="dot quiet" style="--c:var(--sleeping)"></span><span class="label">Dormant</span><span class="n" data-count="sleeping"></span></button>
+    <div class="count"><span id="count"></span><button class="link-btn" id="reset" type="button">Reset</button></div>
+    <ul class="results" id="results"></ul>
+  </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="volcano-data.js"></script>
 <script src="volcano-photos.js"></script>
-<script>
+<script type="module">
   // Hand-written volcanoes with facts. `n` is the Smithsonian volcano number, used to
   // match them to the database.
   const handMade = [
@@ -147,24 +205,10 @@
       fact: "Its 2009 eruptions sent ash across south-central Alaska and disrupted air travel." }
   ];
 
-  const colors = { erupting: "#e53935", waking: "#fb8c00", sleeping: "#9e9e9e" };
+  // Marker colors, taken from the page's CSS so they are set in one place.
+  const css = getComputedStyle(document.documentElement);
+  const colors = Object.fromEntries(["erupting", "waking", "sleeping"].map(s => [s, css.getPropertyValue(`--${s}`).trim()]));
   const labels = { erupting: "Active", waking: "Sleeping", sleeping: "Dormant" };
-
-  const map = L.map("map", { worldCopyJump: true }).setView([20, 0], 2);
-
-  const streetMap = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 18,
-    attribution: "&copy; OpenStreetMap contributors"
-  }).addTo(map);
-
-  // Satellite imagery (Esri World Imagery). Free to display with attribution.
-  const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-    maxZoom: 18,
-    attribution: "Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community"
-  });
-
-  L.control.layers({ "Street map": streetMap, "Satellite": satellite }, null, { position: "topright" }).addTo(map);
-
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -191,10 +235,6 @@
 
   const volcanoes = [...handMade, ...generated];
   volcanoes.forEach((v, i) => { v.idx = i; });
-
-  function currentStatus(v) {
-    return v.status;
-  }
 
   function yearText(y) {
     if (y === null || y === undefined) return "year unknown";
@@ -224,7 +264,7 @@
   }
 
   function popupHtml(v) {
-    const status = currentStatus(v);
+    const status = v.status;
     const height = v.heightM != null ? `about ${Number(v.heightM).toLocaleString()} m tall` : "elevation not recorded";
     return `<div class="popup">
          <h3>${esc(v.name)}</h3>
@@ -243,57 +283,286 @@
        </div>`;
   }
 
-  function refreshMarker(v) {
-    const status = currentStatus(v);
-    v.marker.options.className = `volcano-marker s-${status}`;
-    v.marker.setStyle({ fillColor: colors[status] });
-    const el = v.marker.getElement();
-    if (el) el.setAttribute("class", `leaflet-interactive volcano-marker s-${status}`);
-    if (v.marker.isPopupOpen()) {
-      v.marker.setPopupContent(popupHtml(v));
-      renderWiki(v);
+  // ---- Stars behind the globe. The map canvas is transparent outside the Earth. ----
+  function drawStars() {
+    const canvas = document.getElementById("stars");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.width = Math.round(innerWidth * dpr);
+    const h = canvas.height = Math.round(innerHeight * dpr);
+    const ctx = canvas.getContext("2d");
+    let seed = 7; // fixed seed, so the sky looks the same every time
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const count = Math.round(innerWidth * innerHeight / 2200);
+    for (let i = 0; i < count; i++) {
+      const bright = rand() ** 4;
+      ctx.globalAlpha = 0.25 + bright * 0.75;
+      ctx.fillStyle = rand() < 0.15 ? "#ffd9b0" : rand() < 0.3 ? "#b9d2ff" : "#ffffff";
+      ctx.beginPath();
+      ctx.arc(rand() * w, rand() * h, (0.4 + bright * 1.1) * dpr, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
+  drawStars();
+  window.addEventListener("resize", drawStars);
 
-  // Popups are capped so they fit on screen below the banner. Longer content scrolls inside the popup.
-  const POPUP_MAX_HEIGHT = Math.max(240, Math.round(window.innerHeight * 0.6));
-  const POPUP_TOP_MIN = 110; // keep the popup's top this far below the top of the map (clears the banner)
+  // ---- The globe. ----
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const smallScreen = window.matchMedia("(max-width: 640px)");
+  const panelToggle = document.getElementById("panel-toggle");
+  const panelBody = document.getElementById("panel-body");
+  const banner = document.getElementById("banner");
 
-  // Pan the map so an open popup's top edge sits below the banner.
-  function keepPopupBelowBanner(v) {
-    if (!v.marker.isPopupOpen()) return;
-    const el = v.marker.getPopup().getElement();
-    if (!el) return;
-    const top = el.getBoundingClientRect().top - map.getContainer().getBoundingClientRect().top;
-    if (top < POPUP_TOP_MIN) map.panBy([0, top - POPUP_TOP_MIN], { animate: false });
+  function setPanelOpen(open) {
+    panelToggle.setAttribute("aria-expanded", String(open));
+    panelBody.hidden = !open;
+  }
+  setPanelOpen(!smallScreen.matches);
+  smallScreen.addEventListener("change", () => setPanelOpen(!smallScreen.matches));
+  panelToggle.addEventListener("click", () => setPanelOpen(panelBody.hidden));
+
+  // On wide screens the panel covers the left side, so center the globe in the space beside it.
+  const panelSpace = () => (smallScreen.matches ? 0 : 276);
+
+  // The camera floats above the globe's surface at 1.5 times the map's height (MapLibre's default
+  // field of view). From that close, a globe looks smaller than its true radius.
+  const CAMERA_DISTANCE = 1.5;
+  function seenRadius(radius, mapHeight) {
+    const camera = CAMERA_DISTANCE * mapHeight;
+    return camera * radius / Math.sqrt(camera * camera + 2 * camera * radius);
   }
 
-  volcanoes.forEach(v => {
-    const hand = !!v.fact;
-    v.marker = L.circleMarker([v.lat, v.lon], {
-      radius: hand ? 9 : 6,
-      color: "#ffffff",
-      weight: 2,
-      fillColor: colors[v.status],
-      fillOpacity: 0.95,
-      className: `volcano-marker s-${v.status}`
-    }).addTo(map);
-    // Leave room at the top for the banner when Leaflet pans the map to fit the popup.
-    v.marker.bindPopup(() => popupHtml(v), {
-      maxHeight: POPUP_MAX_HEIGHT,
-      autoPanPaddingTopLeft: [20, 110],
-      autoPanPaddingBottomRight: [20, 20]
+  // The view that shows the whole Earth, sized to the window.
+  function homeView() {
+    const lat = 12;
+    const seen = Math.min(innerWidth - panelSpace(), innerHeight - (smallScreen.matches ? 200 : 130)) * 0.46;
+    const camera = CAMERA_DISTANCE * innerHeight;
+    const radius = (seen * seen + seen * Math.hypot(seen, camera)) / camera; // seenRadius, solved for radius
+    const zoom = Math.log2(radius * 2 * Math.PI * Math.cos(lat * Math.PI / 180) / 512);
+    return { center: [150, lat], zoom, bearing: 0, pitch: 0 };
+  }
+
+  function toGeoJson(list) {
+    return {
+      type: "FeatureCollection",
+      features: list.map(v => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [v.lon, v.lat] },
+        properties: { idx: v.idx, status: v.status, big: v.fact ? 1 : 0 }
+      }))
+    };
+  }
+
+  const byStatus = s => ["==", ["get", "status"], s];
+  // Marker size: volcanoes with a hand-written fact are larger, and all grow as you zoom in.
+  const size = (far, near) => ["interpolate", ["linear"], ["zoom"],
+    1, ["+", far, ["get", "big"]], 8, ["+", near, ["*", 2, ["get", "big"]]]];
+  const PULSE_MS = 2200;
+  const PULSE_START = 5;
+
+  const layers = [
+    { id: "space", type: "background", paint: { "background-color": "#0a1a2e" } },
+    { id: "satellite", type: "raster", source: "satellite" },
+    { id: "street", type: "raster", source: "street", layout: { visibility: "none" } },
+    { id: "sleeping", type: "circle", source: "volcanoes", filter: byStatus("sleeping"), paint: {
+      "circle-radius": size(2, 6), "circle-color": colors.sleeping,
+      "circle-opacity": ["interpolate", ["linear"], ["zoom"], 1, 0.55, 6, 0.95],
+      "circle-stroke-color": "#0b111c", "circle-stroke-width": 1, "circle-stroke-opacity": 0.6 } },
+    { id: "waking-glow", type: "circle", source: "volcanoes", filter: byStatus("waking"), paint: {
+      "circle-radius": size(11, 20), "circle-color": colors.waking, "circle-blur": 1, "circle-opacity": 0.6 } },
+    { id: "waking", type: "circle", source: "volcanoes", filter: byStatus("waking"), paint: {
+      "circle-radius": size(3.5, 7), "circle-color": colors.waking, "circle-stroke-color": "#fff0cc", "circle-stroke-width": 1 } },
+    { id: "erupting-glow", type: "circle", source: "volcanoes", filter: byStatus("erupting"), paint: {
+      "circle-radius": size(16, 30), "circle-color": "#ff3d14", "circle-blur": 1, "circle-opacity": 0.75 } },
+    { id: "erupting-pulse", type: "circle", source: "volcanoes", filter: byStatus("erupting"), paint: {
+      "circle-radius": PULSE_START, "circle-opacity": 0,
+      "circle-stroke-color": "#ff8a5c", "circle-stroke-width": 1.5, "circle-stroke-opacity": 0,
+      "circle-radius-transition": { duration: 0 }, "circle-stroke-opacity-transition": { duration: 0 } } },
+    { id: "erupting", type: "circle", source: "volcanoes", filter: byStatus("erupting"), paint: {
+      "circle-radius": size(4, 8), "circle-color": colors.erupting, "circle-stroke-color": "#ffe1c4", "circle-stroke-width": 1.2 } }
+  ];
+  const MARKER_LAYERS = ["sleeping", "waking", "erupting"];
+
+  let maplibregl, map;
+  try {
+    maplibregl = await import("https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl.mjs");
+    map = new maplibregl.Map({
+      container: "map",
+      ...homeView(),
+      minZoom: 0, maxZoom: 18, maxPitch: 0,
+      attributionControl: { compact: smallScreen.matches },
+      style: {
+        version: 8,
+        projection: { type: "globe" },
+        sources: {
+          // Esri World Imagery. Free to display with attribution.
+          satellite: { type: "raster", tileSize: 256, maxzoom: 18,
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            attribution: "Tiles &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community" },
+          street: { type: "raster", tileSize: 256, maxzoom: 18,
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors" },
+          volcanoes: { type: "geojson", data: toGeoJson(volcanoes) }
+        },
+        layers
+      }
     });
-    v.marker.on("popupopen", () => loadWiki(v).then(() => {
-      if (!v.marker.isPopupOpen()) return;
-      // The Background text is part of the popup, so rebuilding the popup shows it.
-      // Rebuilding also re-measures the popup, which can change its height, so pan again if needed.
-      const popup = v.marker.getPopup();
-      popup.update();
-      if (v.wiki === undefined) renderWiki(v); // lookup failed: show the "unavailable" note
-      // Leaflet's auto-pan may already be animating, so measure after it settles.
-      setTimeout(() => keepPopupBelowBanner(v), 350);
-    }));
+  } catch (err) {
+    banner.textContent = "The globe could not load. It needs an internet connection and a browser with WebGL.";
+    throw err;
+  }
+  window.volcanoMap = map; // for looking at the map from the browser console
+  map.setPadding({ left: panelSpace(), top: 0, right: 0, bottom: 0 });
+  smallScreen.addEventListener("change", () => map.setPadding({ left: panelSpace(), top: 0, right: 0, bottom: 0 }));
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
+  map.touchZoomRotate.disableRotation();
+  map.dragRotate.disable();
+
+  // Keep the halo and rim lined up with the globe.
+  const halo = document.getElementById("halo");
+  const rim = document.createElement("div");
+  rim.id = "rim";
+  map.getCanvas().after(rim); // above the globe, below popups and controls
+  function placeAtmosphere() {
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const trueRadius = 512 * 2 ** map.getZoom() / (2 * Math.PI) / Math.cos(map.getCenter().lat * Math.PI / 180);
+    const radius = seenRadius(trueRadius, h);
+    const visible = radius < Math.hypot(w, h); // zoomed in further than this, the edge is off screen
+    const x = w / 2 + map.getPadding().left / 2;
+    [[halo, radius * 1.25], [rim, radius]].forEach(([el, r]) => {
+      el.hidden = !visible;
+      if (!visible) return;
+      el.style.width = el.style.height = `${2 * r}px`;
+      el.style.transform = `translate(${x - r}px, ${h / 2 - r}px)`;
+    });
+  }
+  map.on("move", placeAtmosphere);
+  map.on("resize", placeAtmosphere);
+  placeAtmosphere();
+
+  // ---- Animation: on by default, unless the device asks for reduced motion. The play/pause button
+  // overrides that, and the choice is remembered. ----
+  const MOTION_KEY = "volcano-map-motion";
+  const readMotion = () => { try { return localStorage.getItem(MOTION_KEY); } catch { return null; } };
+  const saveMotion = value => { try { localStorage.setItem(MOTION_KEY, value); } catch { /* storage is blocked */ } };
+  let motion = readMotion() ? readMotion() === "on" : !reducedMotion.matches;
+  const motionBtn = document.getElementById("motion");
+  function showMotion() {
+    motionBtn.classList.toggle("playing", motion);
+    motionBtn.title = motion ? "Pause animation" : "Play animation";
+    motionBtn.setAttribute("aria-label", motionBtn.title);
+  }
+  showMotion();
+
+  // Move the map, smoothly when animation is on and instantly when it is off.
+  function travel(options) {
+    if (motion) map.flyTo({ curve: 1.3, ...options, essential: true });
+    else map.easeTo({ ...options, animate: false });
+  }
+
+  // ---- Slow spin until the first touch, click, scroll, or key press. ----
+  const SPIN_DEGREES_PER_SECOND = 4;
+  let spinning = motion;
+  const stopSpin = () => { spinning = false; };
+  ["pointerdown", "wheel", "keydown"].forEach(type =>
+    window.addEventListener(type, stopSpin, { capture: true, passive: true }));
+
+  let lastFrame = 0;
+  function animate(now) {
+    if (!motion) {
+      map.setPaintProperty("erupting-pulse", "circle-stroke-opacity", 0);
+      return;
+    }
+    requestAnimationFrame(animate);
+    const elapsed = now - lastFrame;
+    if (elapsed < 30) return; // about 30 frames a second is smooth enough, and easier on batteries
+    lastFrame = now;
+    if (spinning) {
+      const { lng, lat } = map.getCenter();
+      map.jumpTo({ center: [lng - SPIN_DEGREES_PER_SECOND * Math.min(elapsed, 100) / 1000, lat] });
+    }
+    // A ring grows out of each erupting volcano and fades.
+    const t = (now % PULSE_MS) / PULSE_MS;
+    map.setPaintProperty("erupting-pulse", "circle-radius", PULSE_START + t * 17);
+    map.setPaintProperty("erupting-pulse", "circle-stroke-opacity", 0.9 * (1 - t) ** 1.5);
+  }
+  let ready = false;
+  map.once("load", () => { ready = true; requestAnimationFrame(animate); });
+
+  motionBtn.addEventListener("click", () => {
+    motion = !motion;
+    saveMotion(motion ? "on" : "off");
+    showMotion();
+    spinning = motion && !openVolcano && map.getZoom() < 4; // no spinning away from a close-up
+    if (motion && ready) requestAnimationFrame(animate);
+  });
+
+  // ---- Popups. ----
+  let popup = null;
+  let openVolcano = null;
+
+  function closePopup() {
+    if (popup) popup.remove();
+    popup = null;
+    openVolcano = null;
+  }
+
+  // The popup sits above its volcano, so the volcano goes low enough on screen for the popup to fit
+  // between the top controls and the panel.
+  function popupLayout() {
+    const h = map.getContainer().clientHeight;
+    const top = smallScreen.matches ? 96 : 66;
+    const bottom = smallScreen.matches ? 120 : 50;
+    const maxHeight = Math.max(180, Math.min(460, h - top - bottom - 20));
+    return { maxHeight, offsetY: Math.min(h - bottom, top + maxHeight + 20) - h / 2 };
+  }
+
+  function openPopup(v) {
+    closePopup();
+    document.documentElement.style.setProperty("--popup-max", `${popupLayout().maxHeight}px`);
+    const p = popup = new maplibregl.Popup({
+      anchor: "bottom", offset: 10, maxWidth: "none", closeOnClick: false, focusAfterOpen: false, locationOccludedOpacity: 0
+    }).setLngLat([v.lon, v.lat]).setHTML(popupHtml(v)).addTo(map);
+    openVolcano = v;
+    p.on("close", () => { if (popup === p) { popup = null; openVolcano = null; } });
+    loadWiki(v).then(() => { if (openVolcano === v) renderWiki(v); });
+  }
+
+  // Fly to a volcano, then open its popup once the globe has settled.
+  let flight = 0;
+  function flyToVolcano(v, zoom, duration) {
+    stopSpin();
+    closePopup();
+    if (smallScreen.matches) setPanelOpen(false);
+    map.stop(); // ends any earlier flight now, so its "moveend" is not mistaken for this one's
+    const id = ++flight;
+    map.once("moveend", () => { if (id === flight) openPopup(v); });
+    travel({ center: [v.lon, v.lat], zoom, offset: [0, popupLayout().offsetY], duration });
+  }
+
+  // The closest marker to a click. Small dots are easier to hit with some slack around the pointer,
+  // and more active volcanoes win when several are in reach.
+  function volcanoAt(point, slack) {
+    const box = [[point.x - slack, point.y - slack], [point.x + slack, point.y + slack]];
+    const rank = { erupting: 0, waking: 1, sleeping: 2 };
+    const found = map.queryRenderedFeatures(box, { layers: MARKER_LAYERS }).map(f => {
+      const v = volcanoes[f.properties.idx];
+      const p = map.project([v.lon, v.lat]);
+      const d = Math.hypot(p.x - point.x, p.y - point.y);
+      return { v, d, under: d <= 6 ? 0 : 1 };
+    });
+    found.sort((a, b) => a.under - b.under || rank[a.v.status] - rank[b.v.status] || a.d - b.d);
+    return found.length ? found[0].v : null;
+  }
+
+  map.on("click", e => {
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    const v = volcanoAt(e.point, touch ? 14 : 5);
+    if (!v) { closePopup(); return; }
+    flyToVolcano(v, Math.max(map.getZoom(), 3), 900);
+  });
+  map.on("mousemove", e => {
+    if (e.originalEvent.buttons) return;
+    map.getCanvas().style.cursor = volcanoAt(e.point, 5) ? "pointer" : "";
   });
 
   // ---- Wikipedia: photo and background, fetched when a popup opens. ----
@@ -374,32 +643,29 @@
     if (el) el.innerHTML = wikiHtml(v, true);
   }
 
-  // ---- Satellite view for one volcano. ----
+  // ---- Satellite or street map. ----
   function selectBase(name) {
-    document.querySelectorAll(".leaflet-control-layers-base label").forEach(label => {
-      if (label.textContent.trim() === name) label.querySelector("input").click();
-    });
+    ["satellite", "street"].forEach(id => map.setLayoutProperty(id, "visibility", id === name ? "visible" : "none"));
+    document.querySelectorAll("[data-base]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.base === name)));
   }
+  document.querySelectorAll("[data-base]").forEach(b => b.addEventListener("click", () => selectBase(b.dataset.base)));
 
-  function showSatellite(v) {
-    selectBase("Satellite");
-    map.flyTo([v.lat, v.lon], 13, { duration: 1.2 });
-  }
-
+  // The popup's "Satellite view" button: a close-up of one volcano.
   document.addEventListener("click", e => {
     const btn = e.target.closest("[data-sat]");
     if (!btn) return;
-    showSatellite(volcanoes[Number(btn.dataset.sat)]);
+    const v = volcanoes[Number(btn.dataset.sat)];
+    selectBase("satellite");
+    closePopup();
+    flight++;
+    travel({ center: [v.lon, v.lat], zoom: 12.5, duration: 2500 });
   });
 
   // ---- Banner: where the status comes from. ----
-  const banner = document.getElementById("banner");
-
   function updateBanner() {
     const withRecord = volcanoes.filter(v => v.db).length;
-    const total = volcanoes.length;
-    banner.textContent = `Status from the Smithsonian database, as of ${dbAsOf} · ` +
-      `${withRecord.toLocaleString()} of ${total.toLocaleString()} volcanoes have a record`;
+    banner.innerHTML = `<span class="long">Status from the </span>Smithsonian database, as of ${esc(dbAsOf)}` +
+      `<span class="long"> · ${withRecord.toLocaleString()} of ${volcanoes.length.toLocaleString()} volcanoes have a record</span>`;
   }
 
   // ---- Filters: status chips, a text search, and a list of matches. ----
@@ -423,30 +689,17 @@
   // Every search word must match the start of a word, so "etna" does not match "Vietnam".
   function matchesFilters(v) {
     const textOk = splitWords(query).every(q => v.searchWords.some(w => w.startsWith(q)));
-    return activeStatuses.has(currentStatus(v)) && textOk;
-  }
-
-  // Draw recently active volcanoes over quiet ones, and erupting ones on top of everything.
-  function raiseActiveMarkers() {
-    ["waking", "erupting"].forEach(s => volcanoes.forEach(v => {
-      if (currentStatus(v) === s && map.hasLayer(v.marker)) v.marker.bringToFront();
-    }));
+    return activeStatuses.has(v.status) && textOk;
   }
 
   function applyFilters() {
-    const shown = [];
-    volcanoes.forEach(v => {
-      if (matchesFilters(v)) {
-        if (!map.hasLayer(v.marker)) v.marker.addTo(map);
-        shown.push(v);
-      } else if (map.hasLayer(v.marker)) {
-        v.marker.remove();
-      }
-    });
-    raiseActiveMarkers();
+    const shown = volcanoes.filter(matchesFilters);
+    if (openVolcano && !shown.includes(openVolcano)) closePopup();
+    const source = map.getSource("volcanoes");
+    if (source) source.setData(toGeoJson(shown));
     countEl.textContent = `Showing ${shown.length.toLocaleString()} of ${volcanoes.length.toLocaleString()}`;
     Object.keys(colors).forEach(s => {
-      const n = volcanoes.filter(v => currentStatus(v) === s).length;
+      const n = volcanoes.filter(v => v.status === s).length;
       document.querySelector(`.n[data-count="${s}"]`).textContent = n.toLocaleString();
     });
     const top = shown.slice(0, MAX_RESULTS);
@@ -478,19 +731,19 @@
     query = "";
     searchInput.value = "";
     applyFilters();
-    map.setView([20, 0], 2);
+    closePopup();
+    flight++;
+    travel({ ...homeView(), duration: 1800 });
   });
 
   resultsEl.addEventListener("click", e => {
     const btn = e.target.closest("button");
     if (!btn) return;
-    const v = volcanoes[Number(btn.dataset.index)];
-    // Open the popup after the map has finished moving, so it is sized and placed on the settled map.
-    map.once("moveend", () => v.marker.openPopup());
-    map.flyTo([v.lat, v.lon], 5);
+    flyToVolcano(volcanoes[Number(btn.dataset.index)], 5, 2800);
   });
 
   applyFilters();
+  map.once("load", applyFilters); // catches anything typed while the globe was loading
   updateBanner();
 </script>
 </body>
