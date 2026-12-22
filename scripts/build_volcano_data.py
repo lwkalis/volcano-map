@@ -4,10 +4,13 @@ Program database, with its location, status, and recent eruption history.
 
 Run from the repo root:  python3 scripts/build_volcano_data.py
 
-Status rules (same as scripts/update_gvp_status.py):
-  erupting  - the latest eruption record is marked continuing
+Status rules, using confirmed eruptions only:
+  erupting  - an eruption is marked continuing (its end date is "later than" a date in the last 365 days)
   waking    - an eruption ended within the last 365 days
   sleeping  - anything else
+
+Status comes from the full Holocene eruption list. The database's separate "eruptions since 1960"
+layer leaves out eruptions that have no VEI yet, which includes many current ones.
 
 Output is a snapshot. Refresh it by running this script again.
 """
@@ -20,9 +23,9 @@ from pathlib import Path
 
 WFS = "https://webservices.volcano.si.edu/geoserver/wfs"
 HOLOCENE_VOLCANOES = "GVP-VOTW:Smithsonian_VOTW_Holocene_Volcanoes"
-ERUPTIONS_1960 = "GVP-VOTW:E3WebApp_Eruptions1960"
 HOLOCENE_ERUPTIONS = "GVP-VOTW:Smithsonian_VOTW_Holocene_Eruptions"
 RECENT_ERUPTIONS_PER_VOLCANO = 12
+RECENT_DAYS = 365
 
 OUT = Path(__file__).resolve().parent.parent / "volcano-data.js"
 
@@ -44,13 +47,29 @@ def wfs_features(layer, cql=None, props=None):
         return json.load(resp)["features"]
 
 
-def parse_date(value):
-    if not value:
+def eruption_date(e, prefix):
+    """The StartDate or EndDate of an eruption. An unknown month or day counts as 1."""
+    year = e.get(prefix + "Year")
+    if not year or year < 1:  # unknown or BCE
         return None
     try:
-        return datetime.datetime.strptime(str(value), "%Y%m%d").date()
+        return datetime.date(year, e.get(prefix + "Month") or 1, e.get(prefix + "Day") or 1)
     except ValueError:
         return None
+
+
+def eruption_status(rows, today):
+    status = "sleeping"
+    for e in rows:
+        if e.get("Activity_Type") != "Confirmed Eruption":
+            continue
+        last = eruption_date(e, "EndDate") or eruption_date(e, "StartDate")
+        if not last or (today - last).days > RECENT_DAYS:
+            continue
+        if e.get("EndDateYearModifier") == ">":
+            return "erupting"
+        status = "waking"
+    return status
 
 
 def year_label(y, modifier):
@@ -65,16 +84,12 @@ def main():
     volcanoes = [f["properties"] for f in wfs_features(HOLOCENE_VOLCANOES)]
     print("volcanoes:", len(volcanoes))
 
-    # Recent eruptions since 1960, for status.
-    recent = defaultdict(list)
-    for f in wfs_features(ERUPTIONS_1960):
-        p = f["properties"]
-        recent[str(p["VolcanoNumber"])].append(p)
-
-    # Full Holocene eruption list, trimmed to the most recent per volcano.
+    # Full Holocene eruption list, for status and (trimmed to the most recent) history.
     eruptions = defaultdict(list)
     for f in wfs_features(HOLOCENE_ERUPTIONS, props=[
-        "Volcano_Number", "StartDateYear", "EndDateYear", "ExplosivityIndexMax", "Activity_Type",
+        "Volcano_Number", "Activity_Type", "ExplosivityIndexMax",
+        "StartDateYear", "StartDateMonth", "StartDateDay",
+        "EndDateYearModifier", "EndDateYear", "EndDateMonth", "EndDateDay",
     ]):
         p = f["properties"]
         eruptions[str(p["Volcano_Number"])].append(p)
@@ -86,16 +101,7 @@ def main():
         if v.get("Latitude") is None or v.get("Longitude") is None:
             continue
 
-        rows = recent.get(number, [])
-        if any(r.get("ContinuingEruption") in ("True", True) for r in rows):
-            status = "erupting"
-        else:
-            ends = [parse_date(r.get("EndDate")) or parse_date(r.get("StartDate")) for r in rows]
-            ends = [d for d in ends if d]
-            if ends and (today - max(ends)).days <= 365:
-                status = "waking"
-            else:
-                status = "sleeping"
+        status = eruption_status(eruptions.get(number, []), today)
 
         history = []
         for e in sorted(eruptions.get(number, []),

@@ -127,7 +127,7 @@
       fact: "In the year 79 it buried the Roman towns of Pompeii and Herculaneum." },
     { n: "390020", name: "Mount Erebus", country: "Antarctica", lat: -77.530, lon: 167.170, heightM: 3794, status: "sleeping",
       fact: "The southernmost active volcano on Earth. It has a lake of glowing lava." },
-    { name: "Sakurajima", country: "Japan", webcam: { url: "https://www.skylinewebcams.com/webcam/japan/prefecture-of-kagoshima/kagoshima/sakurajima.html", label: "Skyline Webcams (third-party)" }, lat: 31.585, lon: 130.657, heightM: 1117, status: "sleeping",
+    { n: "282080", name: "Sakurajima", country: "Japan", webcam: { url: "https://www.skylinewebcams.com/webcam/japan/prefecture-of-kagoshima/kagoshima/sakurajima.html", label: "Skyline Webcams (third-party)" }, lat: 31.585, lon: 130.657, heightM: 1117, status: "sleeping",
       fact: "It sits right next to a city, and it often sends ash into the sky." },
     { n: "273083", name: "Mount Pinatubo", country: "Philippines", lat: 15.130, lon: 120.350, heightM: 1486, status: "sleeping",
       fact: "Its big eruption in 1991 cooled the whole planet a little for about a year." },
@@ -410,12 +410,27 @@
   const countEl = document.getElementById("count");
   const resultsEl = document.getElementById("results");
 
-  // Match the start of any word in the name or country, so "etna" does not match "Vietnam".
+  const splitWords = s => normalize(s).split(/[\s,()\/\-]+/).filter(Boolean);
+
+  // Words a volcano can be found by: its name and country here and in the database
+  // (Sakurajima is "Aira" there), plus "USA" for the database's "United States".
+  volcanoes.forEach(v => {
+    const parts = [v.name, v.country, v.db && v.db.name, v.db && v.db.country];
+    if (parts.includes("United States")) parts.push("USA");
+    v.searchWords = splitWords(parts.filter(Boolean).join(" "));
+  });
+
+  // Every search word must match the start of a word, so "etna" does not match "Vietnam".
   function matchesFilters(v) {
-    const q = normalize(query.trim());
-    const words = normalize(`${v.name} ${v.country || ""}`).split(/[\s,()\-]+/);
-    const textOk = !q || words.some(w => w.startsWith(q));
+    const textOk = splitWords(query).every(q => v.searchWords.some(w => w.startsWith(q)));
     return activeStatuses.has(currentStatus(v)) && textOk;
+  }
+
+  // Draw recently active volcanoes over quiet ones, and erupting ones on top of everything.
+  function raiseActiveMarkers() {
+    ["waking", "erupting"].forEach(s => volcanoes.forEach(v => {
+      if (currentStatus(v) === s && map.hasLayer(v.marker)) v.marker.bringToFront();
+    }));
   }
 
   function applyFilters() {
@@ -428,6 +443,7 @@
         v.marker.remove();
       }
     });
+    raiseActiveMarkers();
     countEl.textContent = `Showing ${shown.length.toLocaleString()} of ${volcanoes.length.toLocaleString()}`;
     Object.keys(colors).forEach(s => {
       const n = volcanoes.filter(v => currentStatus(v) === s).length;
