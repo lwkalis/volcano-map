@@ -35,9 +35,10 @@ API = "https://en.wikipedia.org/w/api.php"
 # Wikimedia asks scripts to name a contact in the User-Agent; the project repo serves that purpose.
 USER_AGENT = "volcano-map-learning/1.0 (https://github.com/lwkalis/volcano-map)"
 BATCH = 50
-PAUSE_SECONDS = 2
+PAUSE_SECONDS = 12  # Wikipedia's limit is per minute; a short pause just gets refused
+MIN_RETRY_WAIT = 60
 MAX_RETRIES = 6
-DISAMBIGUATION = re.compile(r"may (also )?refer to|is a disambiguation|most often refers", re.I)
+DISAMBIGUATION = re.compile(r"may (also )?(refer to|mean)|can refer to|is a disambiguation|most often refers", re.I)
 VOLCANO = re.compile(r"volcan", re.I)
 # Words that do not identify a volcano on their own.
 GENERIC = {"mount", "mt", "mountain", "saint", "st", "san", "santa", "del", "de", "la", "el",
@@ -56,6 +57,10 @@ COUNTRY_ALIASES = {
     "burma (myanmar)": ["myanmar", "burma"],
     "dr congo": ["congo"],
     "turkiye": ["turkey", "türkiye", "turkiye"],
+}
+# Entries reviewed by hand as wrong. They are never kept from an earlier file.
+WRONG_MATCHES = {
+    "353120": "Mount San Cristobal is Nicaragua's volcano (344020); the Ecuador entry points to the same article",
 }
 # Database values that are not countries: no country check is made.
 NOT_A_COUNTRY = {"undersea features"}
@@ -185,7 +190,7 @@ def api(params):
             if err.code not in (429, 500, 502, 503):
                 raise
             # Honor Retry-After when given; otherwise back off exponentially.
-            wait = float(err.headers.get("Retry-After") or 30 * 2 ** attempt)
+            wait = max(float(err.headers.get("Retry-After") or 0), MIN_RETRY_WAIT * 2 ** attempt)
             print(f"  HTTP {err.code}; waiting {int(wait)}s before retry {attempt + 1}/{MAX_RETRIES}")
             time.sleep(wait)
     raise RuntimeError("Wikipedia kept refusing requests; try again in an hour.")
@@ -288,17 +293,23 @@ def main():
         if i % 50 == 0:
             print(f"  search {i}/{len(unmatched)} done")
 
-    # Report volcanoes that had a usable article before and would lose it now.
+    # Keep an earlier usable entry when this run finds no match for it, so a partial run adds
+    # to the file instead of dropping entries. Say which ones were kept.
     previous = {}
     if OUT.exists():
         text = OUT.read_text(encoding="utf-8")
         previous = json.loads(text[text.index("{"): text.rindex("}") + 1])
-    lost = [v for v in volcanoes if usable(previous.get(v["n"], {})) and v["n"] not in result]
-    print(f"usable before: {sum(1 for e in previous.values() if usable(e))}; "
-          f"usable after: {sum(1 for e in result.values() if usable(e))}")
-    print(f"previously usable but now missing: {len(lost)}")
-    for v in lost:
-        print(f"  LOST {v['name']} ({v['country']}): was '{previous[v['n']]['title']}'")
+    before = sum(1 for e in previous.values() if usable(e))
+    kept = [v for v in volcanoes if usable(previous.get(v["n"], {})) and v["n"] not in result
+            and v["n"] not in WRONG_MATCHES]
+    for v in kept:
+        result[v["n"]] = previous[v["n"]]
+    for n in WRONG_MATCHES:
+        result.pop(n, None)
+    print(f"usable before: {before}; usable after: {sum(1 for e in result.values() if usable(e))}")
+    print(f"kept from the earlier file (no new match this run): {len(kept)}")
+    for v in kept:
+        print(f"  KEPT {v['name']} ({v['country']}): '{previous[v['n']]['title']}'")
 
     with_photo = sum(1 for r in result.values() if r["thumb"])
     OUT.write_text(
