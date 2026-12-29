@@ -321,6 +321,7 @@
   // ---- The globe. ----
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const smallScreen = window.matchMedia("(max-width: 640px)");
+  const tabletWidth = window.matchMedia("(min-width: 641px) and (max-width: 1200px)"); // the banner sits below the controls here
   const panelToggle = document.getElementById("panel-toggle");
   const panelBody = document.getElementById("panel-body");
   const banner = document.getElementById("banner");
@@ -540,7 +541,7 @@
   // between the top controls and the panel.
   function popupLayout() {
     const h = map.getContainer().clientHeight;
-    const top = smallScreen.matches ? 96 : 66;
+    const top = smallScreen.matches ? 96 : tabletWidth.matches ? 120 : 66;
     const bottom = smallScreen.matches ? 120 : 50;
     const maxHeight = Math.max(180, Math.min(460, h - top - bottom - 20));
     return { maxHeight, offsetY: Math.min(h - bottom, top + maxHeight + 20) - h / 2 };
