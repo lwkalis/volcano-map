@@ -146,6 +146,8 @@
     .results button { padding: 11px 4px; }
     .base-switch button { padding: 6px 8px; } /* keeps the map and plate buttons clear of the zoom buttons */
   }
+  /* Between the phone and wide layouts the top-right controls take the top row, so the banner drops below them. */
+  @media (min-width: 641px) and (max-width: 1200px) { .banner { top: 60px; max-width: calc(100% - 24px); } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
