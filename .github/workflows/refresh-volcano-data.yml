@@ -1,0 +1,83 @@
+name: Refresh volcano data
+
+# Rebuilds volcano-data.js from the Smithsonian database every week, checks it, and opens a
+# pull request when anything changed. The file is only replaced after the checks pass, so a
+# failed fetch or a failed check leaves the committed snapshot alone. Nothing is merged
+# automatically: the pull request waits for a person to review it.
+#
+# Run it by hand from the Actions tab with "Run workflow".
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-volcano-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build fresh data into a temporary file
+        run: python3 scripts/build_volcano_data.py "$RUNNER_TEMP/volcano-data.js"
+
+      - name: Check the fresh data against the committed snapshot
+        run: python3 scripts/check_volcano_data.py "$RUNNER_TEMP/volcano-data.js" volcano-data.js
+
+      - name: Replace the snapshot if the volcano list changed
+        id: replace
+        run: |
+          if python3 -c "
+          import sys
+          sys.path.insert(0, 'scripts')
+          from check_volcano_data import load
+          old = load('volcano-data.js')
+          new = load(sys.argv[1])
+          sys.exit(0 if old['volcanoes'] == new['volcanoes'] else 1)
+          " "$RUNNER_TEMP/volcano-data.js"; then
+            echo "No change to the volcano list. Nothing to do."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            cp "$RUNNER_TEMP/volcano-data.js" volcano-data.js
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open a pull request
+        if: steps.replace.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BRANCH=refresh/volcano-data
+          TODAY=$(date -u +%F)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add volcano-data.js
+          git commit -m "Refresh volcano statuses to $TODAY"
+          git push --force origin "$BRANCH"
+          OPEN=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN" ]; then
+            echo "Pull request #$OPEN is already open; the branch now has the newest data."
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "Refresh volcano statuses to $TODAY" \
+              --body "Automated weekly refresh of volcano-data.js from the Smithsonian Global Volcanism Program database.
+
+The checks in scripts/check_volcano_data.py passed: the count is within 5% of the committed snapshot, and the status counts look plausible. Review the numbers, then merge to publish the update to the live site."
+          fi
