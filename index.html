@@ -44,7 +44,7 @@
     max-width: calc(100% - 500px); text-align: center;
   }
   .base-switch { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; gap: 2px; padding: 3px; border-radius: 12px; }
-  .base-switch button { border: 0; background: none; padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .base-switch button { border: 0; background: none; padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
   .base-switch .icon { display: flex; align-items: center; border-left: 1px solid var(--line); border-radius: 0 9px 9px 0; }
   .icon.playing .play, .icon:not(.playing) .pause { display: none; }
   .base-switch button:hover { color: var(--text); }
@@ -144,7 +144,10 @@
     .maplibregl-ctrl-attrib { font-size: 10px; line-height: 1.4; }
     .panel input[type="search"] { font-size: 16px; } /* smaller text makes iPhones zoom the page */
     .results button { padding: 11px 4px; }
+    .base-switch button { padding: 6px 8px; } /* keeps the map and plate buttons clear of the zoom buttons */
   }
+  /* Between the phone and wide layouts the top-right controls take the top row, so the banner drops below them. */
+  @media (min-width: 641px) and (max-width: 1200px) { .banner { top: 60px; max-width: calc(100% - 24px); } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -153,9 +156,10 @@
 <div id="halo" aria-hidden="true"></div>
 <div id="map"></div>
 <div class="banner glass" id="banner" role="status">Loading the globe…</div>
-<div class="base-switch glass" role="group" aria-label="Map style">
+<div class="base-switch glass" role="group" aria-label="Map controls">
   <button type="button" data-base="satellite" aria-pressed="true">Satellite</button>
   <button type="button" data-base="street" aria-pressed="false">Street map</button>
+  <button type="button" id="plates" aria-pressed="false" title="Show tectonic plate boundaries">Plates</button>
   <button type="button" id="motion" class="icon"><svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path class="play" d="M3 1.5v11l9-5.5z"/><path class="pause" d="M3 2h3v10H3zM8 2h3v10H8z"/></svg></button>
 </div>
 <div class="panel glass">
@@ -173,6 +177,7 @@
 
 <script src="volcano-data.js"></script>
 <script src="volcano-photos.js"></script>
+<script src="tectonic-plates.js"></script>
 <script type="module">
   // Hand-written volcanoes with facts. `n` is the Smithsonian volcano number, used to
   // match them to the database.
@@ -316,6 +321,7 @@
   // ---- The globe. ----
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const smallScreen = window.matchMedia("(max-width: 640px)");
+  const tabletWidth = window.matchMedia("(min-width: 641px) and (max-width: 1200px)"); // the banner sits below the controls here
   const panelToggle = document.getElementById("panel-toggle");
   const panelBody = document.getElementById("panel-body");
   const banner = document.getElementById("banner");
@@ -360,6 +366,16 @@
     };
   }
 
+  // Plate boundaries from tectonic-plates.js. Subduction boundaries are drawn a little heavier.
+  const platesGeoJson = {
+    type: "FeatureCollection",
+    features: (window.TECTONIC_PLATES?.lines ?? []).map(([subduction, name, coordinates]) => ({
+      type: "Feature", geometry: { type: "LineString", coordinates },
+      properties: { subduction, name }
+    }))
+  };
+  const platesAttribution = 'Plate boundaries: <a href="https://doi.org/10.1029/2001GC000252" target="_blank" rel="noopener">Bird (2003)</a>, PB2002, ODC-BY, via <a href="https://github.com/fraxen/tectonicplates" target="_blank" rel="noopener">fraxen/tectonicplates</a>';
+
   const byStatus = s => ["==", ["get", "status"], s];
   // Marker size: volcanoes with a hand-written fact are larger, and all grow as you zoom in.
   const size = (far, near) => ["interpolate", ["linear"], ["zoom"],
@@ -371,6 +387,12 @@
     { id: "space", type: "background", paint: { "background-color": "#0a1a2e" } },
     { id: "satellite", type: "raster", source: "satellite" },
     { id: "street", type: "raster", source: "street", layout: { visibility: "none" } },
+    // Plate boundaries, off until the Plates button turns them on. A dark casing under a warm line keeps
+    // them visible on both the satellite and street bases. They sit below the volcano markers.
+    { id: "plate-casing", type: "line", source: "plates", layout: { visibility: "none", "line-cap": "round", "line-join": "round" }, paint: {
+      "line-color": "#05070d", "line-opacity": 0.8, "line-width": ["case", ["==", ["get", "subduction"], 1], 5, 3.2] } },
+    { id: "plate-lines", type: "line", source: "plates", layout: { visibility: "none", "line-cap": "round", "line-join": "round" }, paint: {
+      "line-color": "#ffc857", "line-width": ["case", ["==", ["get", "subduction"], 1], 2.6, 1.4] } },
     { id: "sleeping", type: "circle", source: "volcanoes", filter: byStatus("sleeping"), paint: {
       "circle-radius": size(2, 6), "circle-color": colors.sleeping,
       "circle-opacity": ["interpolate", ["linear"], ["zoom"], 1, 0.55, 6, 0.95],
@@ -409,7 +431,8 @@
           street: { type: "raster", tileSize: 256, maxzoom: 18,
             tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
             attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors" },
-          volcanoes: { type: "geojson", data: toGeoJson(volcanoes) }
+          volcanoes: { type: "geojson", data: toGeoJson(volcanoes) },
+          plates: { type: "geojson", data: platesGeoJson, attribution: platesAttribution }
         },
         layers
       }
@@ -518,7 +541,7 @@
   // between the top controls and the panel.
   function popupLayout() {
     const h = map.getContainer().clientHeight;
-    const top = smallScreen.matches ? 96 : 66;
+    const top = smallScreen.matches ? 96 : tabletWidth.matches ? 120 : 66;
     const bottom = smallScreen.matches ? 120 : 50;
     const maxHeight = Math.max(180, Math.min(460, h - top - bottom - 20));
     return { maxHeight, offsetY: Math.min(h - bottom, top + maxHeight + 20) - h / 2 };
@@ -657,6 +680,20 @@
     document.querySelectorAll("[data-base]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.base === name)));
   }
   document.querySelectorAll("[data-base]").forEach(b => b.addEventListener("click", () => selectBase(b.dataset.base)));
+
+  // ---- Plate boundary overlay: off by default. ----
+  const platesBtn = document.getElementById("plates");
+  let platesOn = false;
+  function applyPlates() {
+    if (!map.getLayer("plate-lines")) return; // the style is still loading; the load event applies it
+    ["plate-casing", "plate-lines"].forEach(id => map.setLayoutProperty(id, "visibility", platesOn ? "visible" : "none"));
+  }
+  platesBtn.addEventListener("click", () => {
+    platesOn = !platesOn;
+    platesBtn.setAttribute("aria-pressed", String(platesOn));
+    applyPlates();
+  });
+  map.once("load", applyPlates);
 
   // The popup's "Satellite view" button: a close-up of one volcano.
   document.addEventListener("click", e => {
