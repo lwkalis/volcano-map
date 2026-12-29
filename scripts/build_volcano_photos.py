@@ -28,6 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "volcano-data.js"
 INDEX = ROOT / "index.html"
 OUT = ROOT / "volcano-photos.js"
+# Wikipedia answers are saved here as the run goes, so a rate limit does not lose the work.
+# The file is deleted after a complete run.
+CACHE = ROOT / ".volcano-photo-cache.json"
 API = "https://en.wikipedia.org/w/api.php"
 # Wikimedia asks scripts to name a contact in the User-Agent; the project repo serves that purpose.
 USER_AGENT = "volcano-map-learning/1.0 (https://github.com/lwkalis/volcano-map)"
@@ -39,8 +42,23 @@ VOLCANO = re.compile(r"volcan", re.I)
 # Words that do not identify a volcano on their own.
 GENERIC = {"mount", "mt", "mountain", "saint", "st", "san", "santa", "del", "de", "la", "el",
            "los", "las", "the", "volcano", "volcanic", "field", "peak", "island", "isla"}
-# How Wikipedia writes some country names in an article's opening sentences.
-COUNTRY_TERMS = {"USA": ["united states", "u.s."], "DR Congo": ["congo"], "UK": ["united kingdom", "britain"]}
+# Places that Wikipedia's opening sentences name instead of a country, keyed by the database's
+# country name (after splitting multi-country entries). A match on any of them passes the check.
+COUNTRY_ALIASES = {
+    "united states": ["united states", "u.s.", "usa", "american", "alaska", "hawaii", "aleutian",
+                      "northern mariana", "guam", "samoa"],
+    "united kingdom": ["united kingdom", "britain", "british", "south georgia", "sandwich", "tristan",
+                       "falkland", "bristol", "atlantic", "southern ocean"],
+    "france": ["france", "french", "polynesia", "caledonia", "wallis", "reunion", "réunion", "indian ocean",
+               "amsterdam", "vanuatu", "saint-paul", "saint paul"],
+    "saint vincent and the grenadines": ["saint vincent", "grenadines"],
+    "saint kitts and nevis": ["saint kitts", "nevis"],
+    "burma (myanmar)": ["myanmar", "burma"],
+    "dr congo": ["congo"],
+    "turkiye": ["turkey", "türkiye", "turkiye"],
+}
+# Database values that are not countries: no country check is made.
+NOT_A_COUNTRY = {"undersea features"}
 
 
 def normalize(s):
@@ -61,19 +79,48 @@ def distinctive(name):
 
 
 def country_terms(country):
-    base = re.sub(r"\(.*?\)", "", country).strip()
-    terms = list(COUNTRY_TERMS.get(base, [base]))
-    # A region in brackets, e.g. "USA (Alaska)", also counts.
+    """Names that count as this database country in an article's opening sentences."""
+    if normalize(country) in NOT_A_COUNTRY:
+        return []
+    parts = [p for p in re.split(r"\s+-\s+|\s*-\s*|\s*/\s*", re.sub(r"\(.*?\)", " ", country)) if p.strip()]
+    terms = []
+    for part in parts:
+        name = part.strip()
+        # "France - claimed by Vanuatu" leaves a phrase rather than a country; keep the first word group.
+        name = re.sub(r"\s+(claimed|administered)\b.*$", "", name)
+        terms += COUNTRY_ALIASES.get(normalize(name), [name])
+    # A region in brackets, e.g. "USA (Alaska)" or "Burma (Myanmar)", also counts.
     terms += re.findall(r"\((.*?)\)", country)
     return [normalize(t) for t in terms if len(normalize(t)) >= 4]
 
 
-def country_ok(extract, country):
+def mentions(text, term):
+    """True when the term starts a word in the text, so 'south korea' also matches 'South Korean'."""
+    return re.search(r"\b" + re.escape(term), text) is not None
+
+
+def country_ok(extract, country, known):
+    """Pass when the article names this volcano's country. When it names none, pass too, unless
+    it names a different country from the database; then it is probably another place's article."""
     terms = country_terms(country)
     if not terms:
-        return True  # nothing distinctive to check
+        return True
     text = normalize(extract)
-    return any(t in text for t in terms)
+    if any(mentions(text, t) for t in terms):
+        return True
+    return not any(mentions(text, k) for k in known if k not in terms)
+
+
+def known_countries(volcanoes):
+    names = set()
+    for v in volcanoes:
+        if normalize(v["country"]) in NOT_A_COUNTRY:
+            continue
+        for part in re.split(r"\s+-\s+|\s*-\s*|\s*/\s*", re.sub(r"\(.*?\)", " ", v["country"])):
+            part = re.sub(r"\s+(claimed|administered)\b.*$", "", part.strip())
+            if len(normalize(part)) >= 4 and not re.search(r"\bby\b", part, re.I):
+                names.add(normalize(part))
+    return names
 
 
 def load_volcanoes():
@@ -107,6 +154,9 @@ def candidate_titles(v, hand_made):
     return out
 
 
+KNOWN = set()  # every country name in the database, set in main()
+
+
 def accepted(page, asked, v):
     """True when a fetched page is the volcano's own article (see the module docstring)."""
     if "missing" in page:
@@ -114,10 +164,11 @@ def accepted(page, asked, v):
     extract = page.get("extract", "")
     if DISAMBIGUATION.search(extract) or not VOLCANO.search(extract):
         return False
-    if not country_ok(extract, v["country"]):
+    if not country_ok(extract, v["country"], KNOWN):
         return False
-    title_words = set(words(page["title"])) | set(words(asked))
-    return all(w in title_words for w in distinctive(v["name"]))
+    # Substring match, so 'Halla' is found in 'Hallasan'.
+    title = normalize(page["title"] + " " + asked)
+    return all(w in title for w in distinctive(v["name"]))
 
 
 def api(params):
@@ -140,34 +191,64 @@ def api(params):
     raise RuntimeError("Wikipedia kept refusing requests; try again in an hour.")
 
 
-def fetch_titles(titles):
+def load_cache():
+    return json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {"titles": {}, "search": {}}
+
+
+def save_cache(cache):
+    CACHE.write_text(json.dumps(cache), encoding="utf-8")
+
+
+def retry_forever(call, what):
+    """Run a request; when Wikipedia keeps refusing, wait ten minutes and try again."""
+    while True:
+        try:
+            return call()
+        except RuntimeError:
+            print(f"  {what}: still refused; waiting 10 minutes")
+            time.sleep(600)
+
+
+def fetch_titles(titles, cache):
     """Map each requested title to its page, after normalization and redirects."""
     pages_by_title = {}
     batches = [titles[i:i + BATCH] for i in range(0, len(titles), BATCH)]
     print(f"{len(titles)} titles, {len(batches)} requests")
     for i, batch in enumerate(batches, 1):
-        query = api({"titles": "|".join(batch)}).get("query", {})
-        canonical = {r["from"]: r["to"] for r in query.get("redirects", [])}
-        normalized = {n["from"]: n["to"] for n in query.get("normalized", [])}
-        by_title = {p["title"]: p for p in query.get("pages", {}).values()}
+        if not all(t in cache["titles"] for t in batch):
+            query = retry_forever(lambda: api({"titles": "|".join(batch)}), "title request").get("query", {})
+            canonical = {r["from"]: r["to"] for r in query.get("redirects", [])}
+            normalized = {n["from"]: n["to"] for n in query.get("normalized", [])}
+            by_title = {p["title"]: p for p in query.get("pages", {}).values()}
+            for t in batch:
+                target = canonical.get(normalized.get(t, t), normalized.get(t, t))
+                page = by_title.get(target)
+                cache["titles"][t] = page if page and "missing" not in page else None
+            save_cache(cache)
+            print(f"  request {i}/{len(batches)} done")
+            time.sleep(PAUSE_SECONDS)
         for t in batch:
-            target = canonical.get(normalized.get(t, t), normalized.get(t, t))
-            page = by_title.get(target)
-            if page and "missing" not in page:
-                pages_by_title[t] = page
-        print(f"  request {i}/{len(batches)} done")
-        time.sleep(PAUSE_SECONDS)
+            if cache["titles"][t] is not None:
+                pages_by_title[t] = cache["titles"][t]
     return pages_by_title
 
 
-def search_volcano(v):
+def search_volcano(v, cache):
     """One search for the volcano; returns the first result that passes the checks, or None."""
-    data = api({"generator": "search", "gsrsearch": f"{v['name']} volcano", "gsrlimit": "5"})
-    pages = sorted((data.get("query", {}).get("pages", {}) or {}).values(), key=lambda p: p.get("index", 0))
-    for page in pages:
-        if accepted(page, "", v):
-            return page
-    return None
+    if v["n"] not in cache["search"]:
+        data = retry_forever(lambda: api({"generator": "search", "gsrsearch": f"{v['name']} volcano",
+                                          "gsrlimit": "5"}), "search")
+        pages = sorted((data.get("query", {}).get("pages", {}) or {}).values(), key=lambda p: p.get("index", 0))
+        cache["search"][v["n"]] = next((p for p in pages if accepted(p, "", v)), None)
+        save_cache(cache)
+        time.sleep(PAUSE_SECONDS)
+    return cache["search"][v["n"]]
+
+
+def usable(entry):
+    """The page's test: a saved article that mentions volcanoes and is not a disambiguation page."""
+    extract = entry.get("extract", "")
+    return bool(extract) and not DISAMBIGUATION.search(extract) and VOLCANO.search(extract) is not None
 
 
 def entry(page, requested):
@@ -182,10 +263,12 @@ def entry(page, requested):
 
 def main():
     volcanoes = load_volcanoes()
+    KNOWN.update(known_countries(volcanoes))
     hand_made = hand_made_names()
     candidates = {v["n"]: candidate_titles(v, hand_made) for v in volcanoes}
     all_titles = sorted({t for ts in candidates.values() for t in ts})
-    pages_by_title = fetch_titles(all_titles)
+    cache = load_cache()
+    pages_by_title = fetch_titles(all_titles, cache)
 
     result, unmatched = {}, []
     for v in volcanoes:
@@ -199,12 +282,23 @@ def main():
     print(f"{len(result)} matched by title; searching for {len(unmatched)} more")
 
     for i, v in enumerate(unmatched, 1):
-        page = search_volcano(v)
+        page = search_volcano(v, cache)
         if page:
             result[v["n"]] = entry(page, v["name"])
         if i % 50 == 0:
             print(f"  search {i}/{len(unmatched)} done")
-        time.sleep(PAUSE_SECONDS)
+
+    # Report volcanoes that had a usable article before and would lose it now.
+    previous = {}
+    if OUT.exists():
+        text = OUT.read_text(encoding="utf-8")
+        previous = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    lost = [v for v in volcanoes if usable(previous.get(v["n"], {})) and v["n"] not in result]
+    print(f"usable before: {sum(1 for e in previous.values() if usable(e))}; "
+          f"usable after: {sum(1 for e in result.values() if usable(e))}")
+    print(f"previously usable but now missing: {len(lost)}")
+    for v in lost:
+        print(f"  LOST {v['name']} ({v['country']}): was '{previous[v['n']]['title']}'")
 
     with_photo = sum(1 for r in result.values() if r["thumb"])
     OUT.write_text(
@@ -214,6 +308,7 @@ def main():
     )
     print(f"matched {len(result)} of {len(volcanoes)} volcanoes ({with_photo} with photos)")
     print("wrote", OUT)
+    CACHE.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
