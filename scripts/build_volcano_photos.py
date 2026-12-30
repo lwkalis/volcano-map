@@ -66,6 +66,8 @@ COUNTRY_ALIASES = {
 WRONG_MATCHES = {
     "353120": "Mount San Cristobal is Nicaragua's volcano (344020); the Ecuador entry points to the same article",
     "261180": "Sumbing in Sumatra (-2.4, 101.7); Mount Sumbing is the Central Java volcano (263220)",
+    "243061": "Kao the Kangaroo is a video game, not the Tongan volcano Kao",
+    "383060": "Ye, Lanzarote is a village; the Lanzarote entry is the island's volcanic field",
     "212040": "Santorini redirects to the Minoan eruption article; Santorini's own article has no volcano in its intro, so the live lookup handles it",
 }
 # Database values that are not countries: no country check is made.
