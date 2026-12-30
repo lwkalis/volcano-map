@@ -15,8 +15,10 @@ A wrong photo is worse than none: a volcano with no accepted page gets no entry,
 then falls back to its own live search.
 Photos are Wikipedia's lead images; check each article for the photo's license.
 """
+import http.client
 import json
 import re
+import sys
 import time
 import unicodedata
 import urllib.error
@@ -37,7 +39,8 @@ USER_AGENT = "volcano-map-learning/1.0 (https://github.com/lwkalis/volcano-map)"
 BATCH = 50
 PAUSE_SECONDS = 12  # Wikipedia's limit is per minute; a short pause just gets refused
 MIN_RETRY_WAIT = 60
-MAX_RETRIES = 6
+MAX_RETRIES = 6  # tries for one request before it counts as a failed round
+MAX_ROUNDS = 5   # failed rounds (10 minutes apart) before the run stops for good
 DISAMBIGUATION = re.compile(r"may (also )?(refer to|mean)|can refer to|is a disambiguation|most often refers", re.I)
 VOLCANO = re.compile(r"volcan", re.I)
 # Words that do not identify a volcano on their own.
@@ -178,6 +181,10 @@ def accepted(page, asked, v):
     return all(w in title for w in distinctive(v["name"]))
 
 
+class Stop(Exception):
+    """The run cannot go on. Saved progress is kept, so running the script again resumes."""
+
+
 def api(params):
     query = {"action": "query", "format": "json", "redirects": "1", "prop": "extracts|pageimages|info",
              "exintro": "1", "explaintext": "1", "exsentences": "4",
@@ -190,12 +197,17 @@ def api(params):
                 return json.load(resp)
         except urllib.error.HTTPError as err:
             if err.code not in (429, 500, 502, 503):
-                raise
-            # Honor Retry-After when given; otherwise back off exponentially.
+                raise Stop(f"Wikipedia answered HTTP {err.code}, which is not a rate limit")
+            # Honor Retry-After when given; otherwise back off, at least a minute.
             wait = max(float(err.headers.get("Retry-After") or 0), MIN_RETRY_WAIT * 2 ** attempt)
             print(f"  HTTP {err.code}; waiting {int(wait)}s before retry {attempt + 1}/{MAX_RETRIES}")
             time.sleep(wait)
-    raise RuntimeError("Wikipedia kept refusing requests; try again in an hour.")
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as err:
+            # Timeouts, dropped connections and cut-off replies are retried like a rate limit.
+            wait = MIN_RETRY_WAIT * 2 ** attempt
+            print(f"  network error ({err}); waiting {wait}s before retry {attempt + 1}/{MAX_RETRIES}")
+            time.sleep(wait)
+    raise RuntimeError("Wikipedia kept failing this request")
 
 
 def load_cache():
@@ -206,14 +218,17 @@ def save_cache(cache):
     CACHE.write_text(json.dumps(cache), encoding="utf-8")
 
 
-def retry_forever(call, what):
-    """Run a request; when Wikipedia keeps refusing, wait ten minutes and try again."""
-    while True:
+def request(call, what):
+    """Run a request. If it keeps failing, wait ten minutes and try again, up to MAX_ROUNDS times."""
+    for round_no in range(1, MAX_ROUNDS + 1):
         try:
             return call()
-        except RuntimeError:
-            print(f"  {what}: still refused; waiting 10 minutes")
+        except RuntimeError as err:
+            if round_no == MAX_ROUNDS:
+                break
+            print(f"  {what}: round {round_no}/{MAX_ROUNDS} failed ({err}); waiting 10 minutes")
             time.sleep(600)
+    raise Stop(f"{what} failed in {MAX_ROUNDS} rounds in a row")
 
 
 def fetch_titles(titles, cache):
@@ -223,7 +238,7 @@ def fetch_titles(titles, cache):
     print(f"{len(titles)} titles, {len(batches)} requests")
     for i, batch in enumerate(batches, 1):
         if not all(t in cache["titles"] for t in batch):
-            query = retry_forever(lambda: api({"titles": "|".join(batch)}), "title request").get("query", {})
+            query = request(lambda: api({"titles": "|".join(batch)}), "title request").get("query", {})
             canonical = {r["from"]: r["to"] for r in query.get("redirects", [])}
             normalized = {n["from"]: n["to"] for n in query.get("normalized", [])}
             by_title = {p["title"]: p for p in query.get("pages", {}).values()}
@@ -243,7 +258,7 @@ def fetch_titles(titles, cache):
 def search_volcano(v, cache):
     """One search for the volcano; returns the first result that passes the checks, or None."""
     if v["n"] not in cache["search"]:
-        data = retry_forever(lambda: api({"generator": "search", "gsrsearch": f"{v['name']} volcano",
+        data = request(lambda: api({"generator": "search", "gsrsearch": f"{v['name']} volcano",
                                           "gsrlimit": "5"}), "search")
         pages = sorted((data.get("query", {}).get("pages", {}) or {}).values(), key=lambda p: p.get("index", 0))
         cache["search"][v["n"]] = next((p for p in pages if accepted(p, "", v)), None)
@@ -325,4 +340,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Stop as err:
+        print(f"\nStopped: {err}.")
+        print("Progress is saved in the cache file. Run the same command again to resume.")
+        sys.exit(1)
