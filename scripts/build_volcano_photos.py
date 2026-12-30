@@ -17,6 +17,7 @@ Photos are Wikipedia's lead images; check each article for the photo's license.
 """
 import http.client
 import json
+import os
 import re
 import sys
 import time
@@ -215,7 +216,10 @@ def load_cache():
 
 
 def save_cache(cache):
-    CACHE.write_text(json.dumps(cache), encoding="utf-8")
+    # Write a temporary file, then swap it in, so a Ctrl+C in the middle cannot leave a cut-off cache.
+    tmp = CACHE.with_name(CACHE.name + ".tmp")
+    tmp.write_text(json.dumps(cache), encoding="utf-8")
+    os.replace(tmp, CACHE)
 
 
 def request(call, what):
@@ -226,7 +230,7 @@ def request(call, what):
         except RuntimeError as err:
             if round_no == MAX_ROUNDS:
                 break
-            print(f"  {what}: round {round_no}/{MAX_ROUNDS} failed ({err}); waiting 10 minutes")
+            print(f"  {what}: round {round_no}/{MAX_ROUNDS} failed ({err}); waiting 10 minutes", flush=True)
             time.sleep(600)
     raise Stop(f"{what} failed in {MAX_ROUNDS} rounds in a row")
 
@@ -307,8 +311,8 @@ def main():
         page = search_volcano(v, cache)
         if page:
             result[v["n"]] = entry(page, v["name"])
-        if i % 50 == 0:
-            print(f"  search {i}/{len(unmatched)} done")
+        if i % 10 == 0 or i == len(unmatched):
+            print(f"  search {i}/{len(unmatched)} done", flush=True)
 
     # Keep an earlier usable entry when this run finds no match for it, so a partial run adds
     # to the file instead of dropping entries. Say which ones were kept.
