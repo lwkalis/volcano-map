@@ -68,6 +68,14 @@ WRONG_MATCHES = {
     "261180": "Sumbing in Sumatra (-2.4, 101.7); Mount Sumbing is the Central Java volcano (263220)",
     "243061": "Kao the Kangaroo is a video game, not the Tongan volcano Kao",
     "383060": "Ye, Lanzarote is a village; the Lanzarote entry is the island's volcanic field",
+    "351100": "Cumbal is a town; the volcano's own article is not in the data",
+    "343030": "Izalco is a town and municipality article",
+    "341062": "Jocotitlan is a municipality article",
+    "222021": "Marsabit is a town article",
+    "212020": "Methana is a town and municipality article",
+    "344040": "Telica is a municipality article",
+    "275110": "Tengchong is a city article",
+    "285040": "Shikotsu is a national park article",
     "212040": "Santorini redirects to the Minoan eruption article; Santorini's own article has no volcano in its intro, so the live lookup handles it",
 }
 # Database values that are not countries: no country check is made.
